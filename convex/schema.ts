@@ -1024,6 +1024,12 @@ export default defineSchema({
     planKey: v.string(),
     features: entitlementFeaturesValidator,
     validUntil: v.number(),
+    // Other paid sources the user holds beside `planKey` (e.g. Pro Business
+    // next to an API plan), each with the end of the access it grants. The
+    // read path adds the features of those still live
+    // (convex/lib/entitlements.ts mergeEntitlementFeatures); `features` above
+    // stays the `planKey` plan's own.
+    addonPlans: v.optional(v.array(v.object({ planKey: v.string(), validUntil: v.number() }))),
     // Optional complimentary-entitlement floor. When set and in the future,
     // subscription.expired events skip the normal downgrade-to-free so
     // goodwill credits outlive Dodo subscription cancellations.
@@ -2169,6 +2175,18 @@ export default defineSchema({
     suppressedAt: v.number(),
     source: v.optional(v.string()),
   }).index("by_normalized_email", ["normalizedEmail"]),
+
+  // Opens are inflated by mail privacy proxies, so read clicks as the signal.
+  emailEngagementEvents: defineTable({
+    webhookEventId: v.string(),
+    userId: v.string(),
+    kind: v.union(v.literal("brief"), v.literal("alert"), v.literal("digest")),
+    eventType: v.union(v.literal("email.opened"), v.literal("email.clicked")),
+    emailMessageId: v.optional(v.string()),
+    occurredAt: v.number(),
+  })
+    .index("by_webhookEventId", ["webhookEventId"])
+    .index("by_userId", ["userId", "occurredAt"]),
 
   // Soft-bounce strike log feeding emailSuppressions. One row per address per
   // Resend message that came back as a Transient or Undetermined bounce.
