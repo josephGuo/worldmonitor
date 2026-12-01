@@ -260,7 +260,12 @@
       "flightNotFound": "Ingen live-position hittad för {{callsign}}",
       "addPanel": "Lägg till",
       "sentAlerts": "Aviseringar skickade till dig",
-      "sentAlertTime": "Skickat {{time}}"
+      "sentAlertTime": "Skickat {{time}}",
+      "trySearching": "Prova att söka",
+      "searchAllIntel": "Sök i all intel",
+      "countryBrief": "Landsöversikt",
+      "oilEnergy": "Olja och energi",
+      "popularSearches": "Populära sökningar"
     },
     "signal": {
       "source": "Source",
@@ -1515,7 +1520,8 @@
       "closePanel": "Stäng panel",
       "collapsePanel": "Minimera panel",
       "expandPanel": "Expandera panel",
-      "addPanel": "Lägg till panel"
+      "addPanel": "Lägg till panel",
+      "addPanelsMore": "Lägg till paneler ({{count}} till)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Kartetiketter faller för närvarande tillbaka på engelska för vietnamesiska."
@@ -4267,7 +4273,9 @@
     "panelCatCommodityEcon": "Ekonomi & Handel",
     "panelCatHappyNews": "Goda Nyheter",
     "panelCatHappyPlanet": "Planet & Välgörenhet",
-    "embed": "Bädda in"
+    "embed": "Bädda in",
+    "searchPlaceholder": "Sök land, ämne, ticker, panel…",
+    "searchMobilePlaceholder": "Sök land, ämne…"
   },
   "countryBrief": {
     "identifying": "Identifierar land...",

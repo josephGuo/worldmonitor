@@ -415,10 +415,12 @@
     "panelCatCommodityEcon": "Ekonomi & Ticaret",
     "panelCatHappyNews": "İyi Haberler",
     "panelCatHappyPlanet": "Gezegen & Hayırseverlik",
-    "embed": "Göm"
+    "embed": "Göm",
+    "searchPlaceholder": "Ülke, konu, sembol, panel ara…",
+    "searchMobilePlaceholder": "Ülke, konu ara…"
   },
   "panels": {
-    "liveNews": "Canli Haberler",
+    "liveNews": "Canlı Haberler",
     "markets": "Piyasalar",
     "map": "Kuresel Durum",
     "techHubs": "Populer Teknoloji Merkezleri",
@@ -678,7 +680,12 @@
       "flightNotFound": "{{callsign}} için canlı konum bulunamadı",
       "addPanel": "Ekle",
       "sentAlerts": "Size gönderilen uyarılar",
-      "sentAlertTime": "{{time}} tarihinde gönderildi"
+      "sentAlertTime": "{{time}} tarihinde gönderildi",
+      "trySearching": "Şunları aramayı deneyin",
+      "searchAllIntel": "Tüm verilerde ara",
+      "countryBrief": "Ülke özeti",
+      "oilEnergy": "Petrol ve enerji",
+      "popularSearches": "Popüler aramalar"
     },
     "signal": {
       "title": "ISTIHBARAT BULGULARI",
@@ -2082,7 +2089,8 @@
       "closePanel": "Paneli Kapat",
       "collapsePanel": "Paneli Daralt",
       "expandPanel": "Paneli Genişlet",
-      "addPanel": "Panel Ekle"
+      "addPanel": "Panel Ekle",
+      "addPanelsMore": "Panel ekle ({{count}} daha)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Harita etiketleri Vietnamca için şimdilik İngilizce görüntüleniyor."

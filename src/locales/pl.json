@@ -419,7 +419,9 @@
     "panelCatCommodityEcon": "Gospodarka i Handel",
     "panelCatHappyNews": "Dobre Wiadomości",
     "panelCatHappyPlanet": "Planeta i Filantropia",
-    "embed": "Osadź"
+    "embed": "Osadź",
+    "searchPlaceholder": "Szukaj kraju, tematu, tickera, panelu…",
+    "searchMobilePlaceholder": "Szukaj kraju, tematu…"
   },
   "panels": {
     "liveNews": "Wiadomości na żywo",
@@ -684,7 +686,12 @@
       "flightNotFound": "Nie znaleziono bieżącej pozycji dla {{callsign}}",
       "addPanel": "Dodaj",
       "sentAlerts": "Wysłane Ci alerty",
-      "sentAlertTime": "Wysłano {{time}}"
+      "sentAlertTime": "Wysłano {{time}}",
+      "trySearching": "Spróbuj wyszukać",
+      "searchAllIntel": "Szukaj we wszystkich danych",
+      "countryBrief": "Przegląd kraju",
+      "oilEnergy": "Ropa i energia",
+      "popularSearches": "Popularne wyszukiwania"
     },
     "signal": {
       "title": "WYKONANIE INTELIGENCJI",
@@ -1943,7 +1950,8 @@
       "closePanel": "Zamknij panel",
       "collapsePanel": "Zwiń panel",
       "expandPanel": "Rozwiń panel",
-      "addPanel": "Dodaj panel"
+      "addPanel": "Dodaj panel",
+      "addPanelsMore": "Dodaj panele (jeszcze {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Etykiety mapy obecnie używają angielskiego jako zastępstwa dla wietnamskiego."

@@ -415,7 +415,9 @@
     "panelCatCommodityEcon": "Οικονομία & Εμπόριο",
     "panelCatHappyNews": "Καλές Ειδήσεις",
     "panelCatHappyPlanet": "Πλανήτης & Δωρεές",
-    "embed": "Ενσωμάτωση"
+    "embed": "Ενσωμάτωση",
+    "searchPlaceholder": "Αναζήτηση χώρας, θέματος, συμβόλου, πίνακα…",
+    "searchMobilePlaceholder": "Αναζήτηση χώρας, θέματος…"
   },
   "panels": {
     "liveNews": "Ζωντανές Ειδήσεις",
@@ -678,7 +680,12 @@
       "flightNotFound": "Δεν βρέθηκε ζωντανή θέση για {{callsign}}",
       "addPanel": "Προσθήκη",
       "sentAlerts": "Ειδοποιήσεις που σας στάλθησαν",
-      "sentAlertTime": "Στάλθη {{time}}"
+      "sentAlertTime": "Στάλθη {{time}}",
+      "trySearching": "Δοκιμάστε αναζήτηση",
+      "searchAllIntel": "Αναζήτηση σε όλα τα δεδομένα",
+      "countryBrief": "Επισκόπηση χώρας",
+      "oilEnergy": "Πετρέλαιο και ενέργεια",
+      "popularSearches": "Δημοφιλείς αναζητήσεις"
     },
     "signal": {
       "title": "ΕΥΡΗΜΑ ΠΛΗΡΟΦΟΡΙΩΝ",
@@ -2082,7 +2089,8 @@
       "closePanel": "Κλείσιμο πίνακα",
       "collapsePanel": "Σύμπτυξη πίνακα",
       "expandPanel": "Ανάπτυξη πίνακα",
-      "addPanel": "Προσθήκη πίνακα"
+      "addPanel": "Προσθήκη πίνακα",
+      "addPanelsMore": "Προσθήκη πινάκων ({{count}} ακόμα)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Οι ετικέτες χάρτη εμφανίζονται στα αγγλικά για τα βιετναμέζικα."

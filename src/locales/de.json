@@ -415,7 +415,9 @@
     "panelCatCommodityEcon": "Wirtschaft & Handel",
     "panelCatHappyNews": "Gute Nachrichten",
     "panelCatHappyPlanet": "Planet & Spenden",
-    "embed": "Einbetten"
+    "embed": "Einbetten",
+    "searchPlaceholder": "Land, Thema, Ticker, Panel suchen…",
+    "searchMobilePlaceholder": "Land, Thema suchen…"
   },
   "panels": {
     "liveNews": "Live-Nachrichten",
@@ -678,7 +680,12 @@
       "flightNotFound": "Keine aktuelle Position für {{callsign}} gefunden",
       "addPanel": "Hinzufügen",
       "sentAlerts": "An dich gesendete Benachrichtigungen",
-      "sentAlertTime": "Gesendet {{time}}"
+      "sentAlertTime": "Gesendet {{time}}",
+      "trySearching": "Versuchen Sie zu suchen",
+      "searchAllIntel": "Alle Daten durchsuchen",
+      "countryBrief": "Länderübersicht",
+      "oilEnergy": "Öl und Energie",
+      "popularSearches": "Beliebte Suchanfragen"
     },
     "signal": {
       "title": "NACHRICHTENDIENSTLICHE ERKENNTNIS",
@@ -2029,7 +2036,8 @@
       "closePanel": "Panel schließen",
       "collapsePanel": "Panel minimieren",
       "expandPanel": "Panel erweitern",
-      "addPanel": "Panel hinzufügen"
+      "addPanel": "Panel hinzufügen",
+      "addPanelsMore": "Panels hinzufügen ({{count}} weitere)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Kartenbeschriftungen verwenden derzeit Englisch als Ersatz für Vietnamesisch."

@@ -417,7 +417,9 @@
     "panelCatCommodityEcon": "Economie și comerț",
     "panelCatHappyNews": "Știri bune",
     "panelCatHappyPlanet": "Planetă și donații",
-    "embed": "Încorporează"
+    "embed": "Încorporează",
+    "searchPlaceholder": "Caută țară, subiect, simbol, panou…",
+    "searchMobilePlaceholder": "Caută țară, subiect…"
   },
   "panels": {
     "liveNews": "Știri Live",
@@ -681,7 +683,12 @@
       "flightNotFound": "Nu s-a găsit poziție live pentru {{callsign}}",
       "addPanel": "Adaugă",
       "sentAlerts": "Alerte trimise către tine",
-      "sentAlertTime": "Trimisă {{time}}"
+      "sentAlertTime": "Trimisă {{time}}",
+      "trySearching": "Încearcă să cauți",
+      "searchAllIntel": "Caută în toate datele",
+      "countryBrief": "Profil de țară",
+      "oilEnergy": "Petrol și energie",
+      "popularSearches": "Căutări populare"
     },
     "signal": {
       "title": "DESCOPERIRE INFORMAȚII",
@@ -2088,7 +2095,8 @@
       "closePanel": "Închide panou",
       "collapsePanel": "Restrânge panou",
       "expandPanel": "Extinide panou",
-      "addPanel": "Adaugă panou"
+      "addPanel": "Adaugă panou",
+      "addPanelsMore": "Adaugă panouri (încă {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Etichetele hărții sunt afișate în engleză pentru limba vietnameză."

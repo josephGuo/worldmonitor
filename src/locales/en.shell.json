@@ -13,6 +13,8 @@
     "cached": "CACHED",
     "unavailable": "UNAVAILABLE",
     "search": "Search",
+    "searchPlaceholder": "Search country, topic, ticker, panel…",
+    "searchMobilePlaceholder": "Search country, topic…",
     "settings": "SETTINGS",
     "sources": "SOURCES",
     "copyLink": "Link",
@@ -509,6 +511,7 @@
     },
     "panel": {
       "addPanel": "Add Panel",
+      "addPanelsMore": "Add panels ({{count}} more)",
       "closePanel": "Close panel",
       "collapsePanel": "Collapse panel",
       "dragToResize": "Drag to resize (double-click to reset)",

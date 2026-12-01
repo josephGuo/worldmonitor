@@ -486,7 +486,9 @@
     "panelCatCommodityEcon": "Ekonomija i trgovina",
     "panelCatHappyNews": "Dobre vijesti",
     "panelCatHappyPlanet": "Planet i pomoć",
-    "embed": "Ugradi"
+    "embed": "Ugradi",
+    "searchPlaceholder": "Pretraži državu, temu, oznaku, ploču…",
+    "searchMobilePlaceholder": "Pretraži državu, temu…"
   },
   "panels": {
     "liveNews": "Vijesti uživo",
@@ -750,7 +752,12 @@
       "flightNotFound": "Nijedna aktivna pozicija pronađena za {{callsign}}",
       "addPanel": "Dodaj",
       "sentAlerts": "Upozorenja poslana vama",
-      "sentAlertTime": "Poslano {{time}}"
+      "sentAlertTime": "Poslano {{time}}",
+      "trySearching": "Pokušajte pretražiti",
+      "searchAllIntel": "Pretraži sve podatke",
+      "countryBrief": "Sažetak zemlje",
+      "oilEnergy": "Nafta i energija",
+      "popularSearches": "Popularne pretrage"
     },
     "signal": {
       "title": "OBAVJEŠTAJNI NALAZ",
@@ -2428,7 +2435,8 @@
       "closePanel": "Zatvori ploču",
       "collapsePanel": "Sažmi ploču",
       "expandPanel": "Proširi ploču",
-      "addPanel": "Dodaj ploču"
+      "addPanel": "Dodaj ploču",
+      "addPanelsMore": "Dodaj ploče (još {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Oznake na karti trenutno padaju na engleski za vijetnamski."

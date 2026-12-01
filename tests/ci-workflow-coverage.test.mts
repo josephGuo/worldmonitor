@@ -520,6 +520,7 @@ const REQUIRED_CI_SMOKE_SPECS = [
   'e2e/dashboard-cls.spec.ts',
   'e2e/dashboard-switcher.spec.ts',
   'e2e/dashboard-wide-layout.spec.ts',
+  'e2e/default-first-visit-layout.spec.ts',
   'e2e/desktop-bottom-zone.spec.ts',
   'e2e/displacement-panel-layout.spec.ts',
   'e2e/energy-crisis-filters.spec.ts',
@@ -3780,11 +3781,12 @@ describe('variant-smoke-pro-webmcp runs the /pro gates and the WebMCP smoke on s
     // the gates used to run one after another.
     const specs = [
       'e2e/pro-critical-css-cls.spec.ts',
+      'e2e/pro-enterprise-hero.spec.ts',
       'e2e/pro-mobile-overflow.spec.ts',
-      'e2e/pro-hero-animation.spec.ts',
       'e2e/pro-hero-lcp.spec.ts',
       'e2e/pro-pricing-anchor.spec.ts',
       'e2e/pro-pricing-cta-reach.spec.ts',
+      'e2e/pro-pricing-price-fit.spec.ts',
       'e2e/panel-gate-analytics.spec.ts',
       'e2e/welcome-nav-fit.spec.ts',
     ];
@@ -3793,7 +3795,7 @@ describe('variant-smoke-pro-webmcp runs the /pro gates and the WebMCP smoke on s
     assert.match(script, / --project=chromium$/);
     assert.deepEqual(script.match(/e2e\/[\w-]+\.spec\.ts/g), specs);
     for (const spec of specs) assert.ok(existsSync(resolve(root, spec)), `${spec} must exist`);
-    for (const single of ['pro-cls', 'pro-overflow', 'pro-hero', 'pro-lcp', 'pro-anchor']) {
+    for (const single of ['pro-cls', 'pro-overflow', 'pro-lcp', 'pro-anchor']) {
       assert.ok(!flat.some((step) => step.run?.includes(`test:e2e:${single}`)), `test:e2e:${single} must run via test:e2e:pro-gates`);
     }
   });

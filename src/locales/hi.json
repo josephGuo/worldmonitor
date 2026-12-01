@@ -484,7 +484,9 @@
     "panelCatCommodityEcon": "अर्थव्यवस्था और व्यापार",
     "panelCatHappyNews": "अच्छी खबरें",
     "panelCatHappyPlanet": "प्लैनेट और दान",
-    "embed": "एम्बेड"
+    "embed": "एम्बेड",
+    "searchPlaceholder": "देश, विषय, टिकर, पैनल खोजें…",
+    "searchMobilePlaceholder": "देश, विषय खोजें…"
   },
   "panels": {
     "liveNews": "ताजा खबरें",
@@ -747,7 +749,12 @@
       "flightSearchHint": "लाइव स्थिति देखने के लिए Enter दबाएं या क्लिक करें",
       "flightNotFound": "{{callsign}} के लिए कोई लाइव स्थिति नहीं मिली",
       "sentAlerts": "आपको भेजे गए अलर्ट",
-      "sentAlertTime": "{{time}} को भेजा गया"
+      "sentAlertTime": "{{time}} को भेजा गया",
+      "trySearching": "यह खोजने का प्रयास करें",
+      "searchAllIntel": "सभी इंटेल में खोजें",
+      "countryBrief": "देश संक्षिप्त विवरण",
+      "oilEnergy": "तेल और ऊर्जा",
+      "popularSearches": "लोकप्रिय खोजें"
     },
     "signal": {
       "title": "इंटेलिजेंस खोज",
@@ -2418,7 +2425,8 @@
       "closePanel": "पैनल बंद करें",
       "collapsePanel": "पैनल संक्षिप्त करें",
       "expandPanel": "पैनल विस्तृत करें",
-      "addPanel": "पैनल जोड़ें"
+      "addPanel": "पैनल जोड़ें",
+      "addPanelsMore": "पैनल जोड़ें ({{count}} और)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "मैप लेबल फिलहाल वियतनामी के लिए अंग्रेज़ी में दिख रहे हैं।"

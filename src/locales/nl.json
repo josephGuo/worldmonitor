@@ -260,7 +260,12 @@
       "flightNotFound": "Geen live positie gevonden voor {{callsign}}",
       "addPanel": "Toevoegen",
       "sentAlerts": "Meldingen die naar u zijn verzonden",
-      "sentAlertTime": "Verzonden {{time}}"
+      "sentAlertTime": "Verzonden {{time}}",
+      "trySearching": "Probeer te zoeken",
+      "searchAllIntel": "Zoek in alle intel",
+      "countryBrief": "Landenoverzicht",
+      "oilEnergy": "Olie en energie",
+      "popularSearches": "Populaire zoekopdrachten"
     },
     "signal": {
       "source": "Source",
@@ -1515,7 +1520,8 @@
       "closePanel": "Paneel sluiten",
       "collapsePanel": "Paneel samenvouwen",
       "expandPanel": "Paneel uitvouwen",
-      "addPanel": "Paneel toevoegen"
+      "addPanel": "Paneel toevoegen",
+      "addPanelsMore": "Panelen toevoegen (nog {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Kaartlabels vallen momenteel terug op Engels voor Vietnamees."
@@ -4267,7 +4273,9 @@
     "panelCatCommodityEcon": "Economie & Handel",
     "panelCatHappyNews": "Goed Nieuws",
     "panelCatHappyPlanet": "Planeet & Geven",
-    "embed": "Insluiten"
+    "embed": "Insluiten",
+    "searchPlaceholder": "Zoek land, onderwerp, ticker, paneel…",
+    "searchMobilePlaceholder": "Zoek land, onderwerp…"
   },
   "countryBrief": {
     "identifying": "Land identificeren...",

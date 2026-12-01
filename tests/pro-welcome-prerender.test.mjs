@@ -85,6 +85,18 @@ const welcomeRoot = () => {
   };
 };
 
+// The Pro tier tags are spaced by CSS margin; without a text space crawlers
+// and answer engines read "Rates + FXPro" (#11600 review).
+test('welcome Pro tier tags stay separate words in the prerendered text', { skip }, () => {
+  const text = tagsToText(withoutElements(welcomeHtml(), ['script', 'style']), '');
+  const proTag = enLocale().whatsNew.proTag;
+  const glued = [...text.matchAll(new RegExp(`[\\p{L}\\p{N}]${proTag}(?!\\p{Ll})`, 'gu'))].map((m) =>
+    text.slice(Math.max(0, m.index - 20), m.index + proTag.length + 1),
+  );
+  assert.ok(text.includes(` ${proTag}`), 'welcome page should render at least one Pro tier tag');
+  assert.deepEqual(glued, [], 'a Pro tag is glued to the word before it');
+});
+
 test('welcome FAQPage JSON-LD matches every visible FAQ entry', { skip }, () => {
   const en = enLocale();
   const facts = proofFacts();
@@ -161,7 +173,7 @@ test('sections state a price or percentage the audit credits', { skip }, () => {
   };
   assert.match(passageAfter('What is World Monitor?'), /^World Monitor is a free \(\$0\), open-source/);
   const build = passageAfter('How do I build on World Monitor from my own stack?');
-  assert.ok(build.includes(`MCP access comes with Pro, from $${copy.proMonthlyPrice}/mo.`), build);
+  assert.ok(build.includes(`A free account gets up to 5 cached MCP calls a day. Pro raises the limit and unlocks live-data tools, from $${copy.proMonthlyPrice}/mo.`), build);
   const gps = passageAfter('GPS jamming zones');
   assert.match(gps, /at least 2% of aircraft/);
   assert.ok(gps.split(/\s+/).length >= 40, `GPS card is under 40 words: ${gps}`);
@@ -418,6 +430,7 @@ test('built welcome root hides no SSR content and links every primary reference 
     '/tools/',
     '/blog/',
     '/docs/documentation',
+    '/docs/mcp-tools-reference',
     '/pro#pricing',
     'https://github.com/koala73/worldmonitor',
   ]) {

@@ -413,7 +413,9 @@
     "panelCatCommodityEcon": "เศรษฐกิจและการค้า",
     "panelCatHappyNews": "ข่าวดี",
     "panelCatHappyPlanet": "โลกและการให้กำลังใจ",
-    "embed": "ฝังตัว"
+    "embed": "ฝังตัว",
+    "searchPlaceholder": "ค้นหาประเทศ หัวข้อ สัญลักษณ์ แผง…",
+    "searchMobilePlaceholder": "ค้นหาประเทศ หัวข้อ…"
   },
   "panels": {
     "liveNews": "ข่าวสด",
@@ -675,7 +677,12 @@
       "flightNotFound": "ไม่พบตำแหน่งสดสำหรับ {{callsign}}",
       "addPanel": "เพิ่ม",
       "sentAlerts": "การแจ้งเตือนที่ส่งให้คุณ",
-      "sentAlertTime": "ส่งแล้ว {{time}}"
+      "sentAlertTime": "ส่งแล้ว {{time}}",
+      "trySearching": "ลองค้นหา",
+      "searchAllIntel": "ค้นหาข้อมูลทั้งหมด",
+      "countryBrief": "ภาพรวมประเทศ",
+      "oilEnergy": "น้ำมันและพลังงาน",
+      "popularSearches": "การค้นหายอดนิยม"
     },
     "signal": {
       "title": "ผลการตรวจสอบข่าวกรอง",
@@ -2076,7 +2083,8 @@
       "closePanel": "ปิดแผง",
       "collapsePanel": "ยุบแผง",
       "expandPanel": "ขยายแผง",
-      "addPanel": "เพิ่มแผง"
+      "addPanel": "เพิ่มแผง",
+      "addPanelsMore": "เพิ่มแผง (อีก {{count}} รายการ)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "ป้ายกำกับแผนที่ภาษาเวียดนามจะแสดงเป็นภาษาอังกฤษแทนในขณะนี้"

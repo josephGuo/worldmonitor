@@ -417,7 +417,9 @@
     "panelCatCommodityEcon": "Economía y Comercio",
     "panelCatHappyNews": "Buenas Noticias",
     "panelCatHappyPlanet": "Planeta y Donaciones",
-    "embed": "Insertar"
+    "embed": "Insertar",
+    "searchPlaceholder": "Buscar país, tema, ticker, panel…",
+    "searchMobilePlaceholder": "Buscar país, tema…"
   },
   "panels": {
     "liveNews": "Noticias en vivo",
@@ -681,7 +683,12 @@
       "flightNotFound": "No se encontró posición en vivo para {{callsign}}",
       "addPanel": "Añadir",
       "sentAlerts": "Alertas enviadas",
-      "sentAlertTime": "Enviada {{time}}"
+      "sentAlertTime": "Enviada {{time}}",
+      "trySearching": "Prueba a buscar",
+      "searchAllIntel": "Buscar en toda la intel",
+      "countryBrief": "Resumen del país",
+      "oilEnergy": "Petróleo y energía",
+      "popularSearches": "Búsquedas populares"
     },
     "signal": {
       "title": "ENCUENTRO DE INTELIGENCIA",
@@ -2035,7 +2042,8 @@
       "closePanel": "Cerrar panel",
       "collapsePanel": "Contraer panel",
       "expandPanel": "Expandir panel",
-      "addPanel": "Añadir panel"
+      "addPanel": "Añadir panel",
+      "addPanelsMore": "Añadir paneles ({{count}} más)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Las etiquetas del mapa actualmente recurren al inglés para el vietnamita."

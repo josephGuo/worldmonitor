@@ -435,6 +435,8 @@
     "cached": "CACHED",
     "unavailable": "UNAVAILABLE",
     "search": "Search",
+    "searchPlaceholder": "Search country, topic, ticker, panel…",
+    "searchMobilePlaceholder": "Search country, topic…",
     "settings": "SETTINGS",
     "sources": "SOURCES",
     "copyLink": "Link",
@@ -752,6 +754,11 @@
       "recent": "Recent Searches",
       "empty": "Search data or run commands",
       "noResults": "No results",
+      "trySearching": "Try searching",
+      "searchAllIntel": "Search all intel",
+      "countryBrief": "Country Brief",
+      "oilEnergy": "Oil & Energy",
+      "popularSearches": "Popular searches",
       "resultAnnouncement_one": "{{count}} result for {{query}}",
       "resultAnnouncement_other": "{{count}} results for {{query}}",
       "commands": "Commands",
@@ -2540,7 +2547,8 @@
       "closePanel": "Close panel",
       "collapsePanel": "Collapse panel",
       "expandPanel": "Expand panel",
-      "addPanel": "Add Panel"
+      "addPanel": "Add Panel",
+      "addPanelsMore": "Add panels ({{count}} more)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Map labels currently fall back to English for Vietnamese."

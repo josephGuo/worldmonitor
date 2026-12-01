@@ -3,7 +3,7 @@
     "liveNews": "Notícias ao vivo",
     "markets": "Mercados",
     "heatmap": "Mapa de calor do setor",
-    "crypto": "Criptografia",
+    "crypto": "Cripto",
     "strategicPosture": "Strategic Posture",
     "cii": "Country Instability Index",
     "status": "Status do sistema",
@@ -261,7 +261,12 @@
       "flightNotFound": "Nenhuma posição ao vivo encontrada para {{callsign}}",
       "addPanel": "Adicionar",
       "sentAlerts": "Alertas enviados para você",
-      "sentAlertTime": "Enviado {{time}}"
+      "sentAlertTime": "Enviado {{time}}",
+      "trySearching": "Tente pesquisar",
+      "searchAllIntel": "Pesquisar em toda a intel",
+      "countryBrief": "Resumo do país",
+      "oilEnergy": "Petróleo e energia",
+      "popularSearches": "Pesquisas populares"
     },
     "signal": {
       "source": "Source",
@@ -1518,7 +1523,8 @@
       "closePanel": "Fechar painel",
       "collapsePanel": "Recolher painel",
       "expandPanel": "Expandir painel",
-      "addPanel": "Adicionar Painel"
+      "addPanel": "Adicionar Painel",
+      "addPanelsMore": "Adicionar painéis (mais {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "As etiquetas do mapa recorrem atualmente ao inglês para o vietnamita."
@@ -4288,7 +4294,9 @@
     "panelCatCommodityEcon": "Economia & Comércio",
     "panelCatHappyNews": "Boas Notícias",
     "panelCatHappyPlanet": "Planeta & Doações",
-    "embed": "Incorporar"
+    "embed": "Incorporar",
+    "searchPlaceholder": "Pesquisar país, tópico, ticker, painel…",
+    "searchMobilePlaceholder": "Pesquisar país, tópico…"
   },
   "countryBrief": {
     "identifying": "Identificando país...",

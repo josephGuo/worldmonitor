@@ -488,7 +488,9 @@
     "panelCatMining": "Видобування і ланцюги поставок",
     "panelCatCommodityEcon": "Економіка та торгівля",
     "panelCatHappyNews": "Хорошi новини",
-    "panelCatHappyPlanet": "Планета та благодійність"
+    "panelCatHappyPlanet": "Планета та благодійність",
+    "searchPlaceholder": "Пошук країни, теми, тікера, панелі…",
+    "searchMobilePlaceholder": "Пошук країни, теми…"
   },
   "panels": {
     "liveNews": "Прямі новини",
@@ -753,7 +755,12 @@
       "flightSearchHint": "Натисніть Enter або клацніть, щоб перевірити живу позицію",
       "flightNotFound": "Живу позицію для {{callsign}} не знайдено",
       "sentAlerts": "Сповіщення, надіслані вам",
-      "sentAlertTime": "Надіслано {{time}}"
+      "sentAlertTime": "Надіслано {{time}}",
+      "trySearching": "Спробуйте пошукати",
+      "searchAllIntel": "Шукати в усіх даних",
+      "countryBrief": "Огляд країни",
+      "oilEnergy": "Нафта та енергетика",
+      "popularSearches": "Популярні запити"
     },
     "signal": {
       "title": "РОЗВІДУВАЛЬНА ЗНАХІДКА",
@@ -2435,7 +2442,8 @@
       "closePanel": "Закрити панель",
       "collapsePanel": "Згорнути панель",
       "expandPanel": "Розгорнути панель",
-      "addPanel": "Додати панель"
+      "addPanel": "Додати панель",
+      "addPanelsMore": "Додати панелі (ще {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Позначки на карті поки що відображаються англійською мовою для в'єтнамської."

@@ -413,7 +413,9 @@
     "panelCatCommodityEcon": "経済・貿易",
     "panelCatHappyNews": "ニュース",
     "panelCatHappyPlanet": "地球・社会貢献",
-    "embed": "埋め込む"
+    "embed": "埋め込む",
+    "searchPlaceholder": "国・トピック・銘柄・パネルを検索…",
+    "searchMobilePlaceholder": "国・トピックを検索…"
   },
   "panels": {
     "liveNews": "ライブニュース",
@@ -675,7 +677,12 @@
       "flightNotFound": "{{callsign}} のライブ位置が見つかりません",
       "addPanel": "追加",
       "sentAlerts": "あなたに送信されたアラート",
-      "sentAlertTime": "{{time}}に送信"
+      "sentAlertTime": "{{time}}に送信",
+      "trySearching": "検索候補",
+      "searchAllIntel": "すべての情報を検索",
+      "countryBrief": "国の概要",
+      "oilEnergy": "石油・エネルギー",
+      "popularSearches": "人気の検索"
     },
     "signal": {
       "title": "インテリジェンス所見",
@@ -2076,7 +2083,8 @@
       "closePanel": "パネルを閉じる",
       "collapsePanel": "パネルを折りたたむ",
       "expandPanel": "パネルを展開する",
-      "addPanel": "パネルを追加"
+      "addPanel": "パネルを追加",
+      "addPanelsMore": "パネルを追加（他{{count}}件）"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "ベトナム語の地図ラベルは現在英語にフォールバックされます。"
