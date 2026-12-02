@@ -290,10 +290,16 @@ const EVENTS = {
   // Free-user Pro strip call to action. Views are gate-hit feature=pro-banner;
   // clicks / views is the strip's click-through. `state` is upgrade | lapsed.
   'pro-banner-click': true,
-  // Conversion funnel (#4931) — pageview → gate-hit → checkout-start →
+  // Conversion funnel (#4931, #11507) — pageview → gate-hit → checkout-start →
+  // checkout-chooser-shown → checkout-auth-choice → checkout-auth-shown →
   // checkout-success is the end-to-end funnel; the /pro page fires its own
-  // checkout-start via the raw tracker (separate build, same event name).
+  // events via the raw tracker (separate build, same event names).
   'checkout-start': true,
+  'checkout-chooser-shown': true,
+  'checkout-auth-choice': true,
+  'checkout-auth-shown': true,
+  'checkout-auth-dismissed': true,
+  'checkout-auth-open-failed': true,
   'checkout-success': true,
   'checkout-failed': true,
   'content-handoff': true,
@@ -1063,11 +1069,23 @@ export function trackAnalystEntryClick(props: {
   track('analyst-entry-click', { surface, angle, tier });
 }
 
-export function trackAnalystControlAction(actionType: string, status: string, reason?: string): void {
+/**
+ * Record WM Analyst dashboard-control lifecycle outcomes.
+ * Closed-vocabulary status values support post-release quality metrics:
+ *   - Undo rate: `undone` / (`applied` where tier === 'auto_undo')
+ *   - Confirm/handoff CTR: (`confirmed` + `applied` where tier !== 'auto_undo') / `proposed`
+ */
+export function trackAnalystControlAction(
+  actionType: string,
+  status: string,
+  reason?: string,
+  tier?: string,
+): void {
   track('analyst-control-action', {
     actionType,
     status,
     ...(reason ? { reason } : {}),
+    ...(tier ? { tier } : {}),
   });
 }
 

@@ -1481,6 +1481,12 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/preview-readout-digest.mjs"
+        },
+        {
+          "path": "server/_shared/internal-mcp/readers/resend.ts"
+        },
+        {
           "path": "server/worldmonitor/leads/v1/register-interest.ts"
         },
         {
@@ -3252,6 +3258,20 @@
       ]
     },
     {
+      "host": "claude.com",
+      "provider": "Claude link",
+      "kind": "structured",
+      "observed": true,
+      "license": "Excluded: documentation/UI link",
+      "attribution": "Excluded from the provider count: UI link, not an ingested source.",
+      "status": "excluded",
+      "references": [
+        {
+          "path": "api/oauth-authorization-server.ts"
+        }
+      ]
+    },
+    {
       "host": "climate.copernicus.eu",
       "provider": "climate.copernicus.eu",
       "kind": "structured",
@@ -3432,6 +3452,9 @@
       "attribution": "Excluded from the external-provider count: not an ingested upstream dataset.",
       "status": "excluded",
       "references": [
+        {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
         {
           "path": "src/app/panel-layout.ts"
         },
@@ -6122,6 +6145,9 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
+        {
           "path": "src/app/panel-layout.ts"
         },
         {
@@ -7052,6 +7078,9 @@
       "attribution": "Excluded from the external-provider count: not an ingested upstream dataset.",
       "status": "excluded",
       "references": [
+        {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
         {
           "path": "src/config/variant-meta.ts"
         }
@@ -13827,6 +13856,9 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
+        {
           "path": "src/app/panel-layout.ts"
         },
         {
@@ -15186,6 +15218,9 @@
         },
         {
           "path": "scripts/sync-sentry-convex-probe-filters.mjs"
+        },
+        {
+          "path": "server/_shared/internal-mcp/readers/sentry.ts"
         }
       ]
     },
@@ -22918,6 +22953,9 @@
           "path": "api/oauth-protected-resource.ts"
         },
         {
+          "path": "api/oauth/_ema-assertion.ts"
+        },
+        {
           "path": "api/story.js"
         },
         {
@@ -22982,6 +23020,9 @@
         },
         {
           "path": "scripts/github-stars-snapshot.mjs"
+        },
+        {
+          "path": "scripts/lib/discovery-drops.mjs"
         },
         {
           "path": "scripts/lib/email-unsubscribe.cjs"
@@ -23057,6 +23098,9 @@
         },
         {
           "path": "src/components/CountryDeepDivePanel.ts"
+        },
+        {
+          "path": "src/components/EnterpriseSeatsSection.ts"
         },
         {
           "path": "src/components/RuntimeConfigPanel.ts"

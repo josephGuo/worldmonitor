@@ -14,6 +14,11 @@ import { closeExternalProxyRules, installE2eOutboundFetchGuard } from './shared/
 import { removeSourceMaps, shouldEmitPublicSourceMaps, viteSourcemapSetting } from './shared/source-map-policy';
 import { isAnalyticsBuildEnabled, stripUmamiScriptTagsInDir } from './shared/analytics-static-pages';
 import { appendChunkOwnership, chunkHasFirstPartyModule } from './shared/chunk-ownership';
+import {
+  createSkewProtectionRenderBuiltUrl,
+  createVercelSkewProtectionPlugin,
+  resolveVercelSkewDeploymentId,
+} from './shared/vercel-skew-protection';
 import { VARIANT_META, type VariantMeta } from './src/config/variant-meta';
 import { CLIENT_COMPAT } from './src/bootstrap/client-compat';
 import {
@@ -465,10 +470,10 @@ function variantDashboardHtmlPlugin(): Plugin {
 }
 
 function shouldDeferDashboardStylesheet(tag: string, bundle: OutputBundle): boolean {
-  const href = tag.match(/\bhref=["']([^"']+\.css)["']/i)?.[1];
+  const href = tag.match(/\bhref=["']([^"']+\.css(?:\?[^"']*)?)["']/i)?.[1];
   if (!href) return false;
 
-  const bundleKey = href.replace(/^\//, '');
+  const bundleKey = href.replace(/^\//, '').split('?')[0]!;
   const asset = bundle[bundleKey];
   if (!asset || asset.type !== 'asset') return false;
 
@@ -491,7 +496,7 @@ function shouldDeferDashboardStylesheet(tag: string, bundle: OutputBundle): bool
 // future *unconditional* inline rule will beat the bundle (see PR #4346) — keep
 // inline rules scoped to a transient/closed state.
 function deferDashboardStylesheetLinks(html: string, bundle: OutputBundle): string {
-  return html.replace(/<link\b(?=[^>]*\brel=["']stylesheet["'])(?=[^>]*\bhref=["'][^"']+\.css["'])[^>]*>/gi, (tag) => {
+  return html.replace(/<link\b(?=[^>]*\brel=["']stylesheet["'])(?=[^>]*\bhref=["'][^"']+\.css(?:\?[^"']*)?["'])[^>]*>/gi, (tag) => {
     if (/\bdata-wm-deferred-style=/.test(tag) || /\bmedia=/.test(tag)) return tag;
     if (!shouldDeferDashboardStylesheet(tag, bundle)) return tag;
     const deferredTag = tag.replace(/\s*\/?>$/, ' media="print" data-wm-deferred-style="dashboard">');
@@ -551,7 +556,7 @@ function polymarketPlugin(): Plugin {
  * took with a JSON 404, instead of letting Vite serve the matching api/ source
  * file as a JavaScript module. Serving it handed the app source text where it
  * expected JSON, and transforming it made Vite's dependency optimizer discover
- * server-only packages (@upstash/redis, aws4fetch, ...) mid-session, rebuild
+ * server-only packages (@upstash/redis, ...) mid-session, rebuild
  * its pre-bundle and reload, which left other open pages requesting chunks
  * that no longer existed (blank map harness in e2e runs).
  */
@@ -1082,7 +1087,6 @@ function webMcpDevSecurityHeadersPlugin(): Plugin {
 }
 
 export default defineConfig(({ mode, command }) => {
-  const dashboardPrecache = createDashboardPrecache();
   const env = loadEnv(mode, process.cwd(), '');
   // Inject environment variables from .env files into process.env.
   // This ensures that API keys and other secrets in .env.local are
@@ -1115,8 +1119,17 @@ export default defineConfig(({ mode, command }) => {
   const uploadSourceMapsToSentry = Boolean(process.env.SENTRY_AUTH_TOKEN);
   const sentryBuild = getSentryBuildMetadata(pkg.version, process.env.VERCEL_GIT_COMMIT_SHA ?? 'dev');
   const publishSentryRelease = process.env.VERCEL_ENV === 'production' && Boolean(sentryBuild.dist);
+  const skewDeploymentId = isDesktopBuild ? null : resolveVercelSkewDeploymentId(process.env);
+  const dashboardPrecache = createDashboardPrecache(skewDeploymentId);
 
   return {
+    ...(skewDeploymentId
+      ? {
+          experimental: {
+            renderBuiltUrl: createSkewProtectionRenderBuiltUrl(skewDeploymentId),
+          },
+        }
+      : {}),
     html: {
       cspNonce: STATIC_SCRIPT_NONCE,
     },
@@ -1135,6 +1148,8 @@ export default defineConfig(({ mode, command }) => {
       // detects the marker and skips the comparison so dev tabs don't
       // reload on every focus.
       __BUILD_HASH__: JSON.stringify(process.env.VERCEL_GIT_COMMIT_SHA ?? 'dev'),
+      // Strip Sentry's internal debug logger strings; tracing remains active.
+      __SENTRY_DEBUG__: false,
     },
     plugins: [
       // Ship readable dashboard stack traces to Sentry. Without this every
@@ -1194,6 +1209,7 @@ export default defineConfig(({ mode, command }) => {
         },
       },
       htmlVariantPlugin(activeMeta, activeVariant, isDesktopBuild),
+      ...(skewDeploymentId ? [createVercelSkewProtectionPlugin(skewDeploymentId)] : []),
       firstPartyChunkManifestPlugin(),
       dashboardPrecache.plugin,
       chunkSizeWarningPolicyPlugin(),
@@ -1288,6 +1304,7 @@ export default defineConfig(({ mode, command }) => {
           sourcemap: emitPublicSourceMaps,
           globPatterns: ['assets/**/*.{js,css}'],
           manifestTransforms: [dashboardPrecache.manifestTransform],
+          ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^dpl$/],
           navigateFallback: null,
           skipWaiting: true,
           clientsClaim: true,
@@ -1345,7 +1362,8 @@ export default defineConfig(({ mode, command }) => {
               },
             },
             {
-              urlPattern: /\/assets\/locale-.*\.js$/i,
+              urlPattern: ({ url, sameOrigin }: { url: URL; sameOrigin: boolean }) =>
+                sameOrigin && /^\/assets\/locale-.*\.js$/i.test(url.pathname),
               handler: 'CacheFirst',
               options: {
                 cacheName: 'locale-files',

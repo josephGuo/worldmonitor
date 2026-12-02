@@ -282,6 +282,42 @@ crons.interval(
   {},
 );
 
+// Generic experiment & acceptance readout system (replaces standalone weekly
+// lifecycle, sign-up escape, alert quality, pre-classifier, and SEO emails):
+// - Daily 02:00 UTC (06:00 GST): evaluate all due specs concurrently, fire immediate red
+//   alerts when guardrails breach, and deliver one idempotent daily digest.
+// - Daily 03:30 UTC (07:30 GST): independent watchdog checking that today's digest reached
+//   status="sent", updating seed-meta:readout:digest, logging to Sentry, and
+//   attempting a fallback alert on failure.
+// - Daily 04:52 UTC: prune raw HTML/text blobs older than 90 days (keeping renderedData).
+crons.daily(
+  "readout-blob-prune",
+  { hourUTC: 4, minuteUTC: 52 },
+  internal.readouts.ledger.pruneOldReadoutBlobs,
+  {},
+);
+
+crons.daily(
+  "internal-mcp-audit-prune",
+  { hourUTC: 4, minuteUTC: 55 },
+  internal.admin.mcpReads.pruneOldMcpAuditLogs,
+  {},
+);
+
+crons.daily(
+  "readout-daily-dispatch",
+  { hourUTC: 2, minuteUTC: 0 },
+  internal.readouts.dispatch.dispatchDailyReadout,
+  {},
+);
+
+crons.daily(
+  "readout-digest-watchdog",
+  { hourUTC: 3, minuteUTC: 30 },
+  internal.readouts.watchdog.checkDailyDigestDelivery,
+  {},
+);
+
 // Missed-renewal reconciliation (#4765): a renewal that succeeded at Dodo
 // but whose webhook was lost leaves the local sub with a lapsed period —
 // wrongly cutting off a paying customer. Daily sweep refreshes those from

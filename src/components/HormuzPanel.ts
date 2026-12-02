@@ -8,21 +8,23 @@ import type { GetChokepointDependenciesResponse } from '@/services/supply-chain'
 import { hasPremiumAccess } from '@/services/panel-gating';
 import { getAuthState, subscribeAuthState } from '@/services/auth-state';
 import { onEntitlementChange } from '@/services/entitlements';
+import { semanticText } from '@/utils/theme-colors';
 
-const CHART_COLORS = ['#e67e22', '#1abc9c', '#9b59b6', '#27ae60'];
-const ZERO_COLOR = 'rgba(231,76,60,0.5)';
+const CHART_COLORS = ['var(--semantic-high)', '#1abc9c', '#9b59b6', 'var(--semantic-normal)'];
+const ZERO_COLOR = 'color-mix(in srgb, var(--semantic-critical) var(--tint-line), transparent)';
 
-function statusColor(status: string): string {
+/** The --semantic-* tone for a strait status. */
+function statusTone(status: string): string {
   switch (status) {
-    case 'closed':     return '#e74c3c';
-    case 'disrupted':  return '#e67e22';
-    case 'restricted': return '#f39c12';
-    default:           return '#2ecc71';
+    case 'closed':     return 'critical';
+    case 'disrupted':  return 'high';
+    case 'restricted': return 'elevated';
+    default:           return 'normal';
   }
 }
 
 function barChart(series: HormuzSeries[], color: string, unit: string, width = 280, height = 52): string {
-  if (!series.length) return `<div style="height:${height}px;display:flex;align-items:center;color:var(--text-dim);font-size:calc(10px * var(--wm-panel-effective-scale, 1))">${escapeHtml(t('components.hormuzTracker.noData'))}</div>`;
+  if (!series.length) return `<div style="height:${height}px;display:flex;align-items:center;color:var(--text-dim);font-size:calc(var(--fs-xs) * var(--wm-panel-effective-scale, 1))">${escapeHtml(t('components.hormuzTracker.noData'))}</div>`;
 
   const max = Math.max(...series.map(p => p.value), 1);
   const barW = Math.max(2, Math.floor((width - series.length) / series.length));
@@ -31,7 +33,7 @@ function barChart(series: HormuzSeries[], color: string, unit: string, width = 2
   const rects = series.map(p => {
     const h = Math.max(p.value > 0 ? 2 : 1, Math.round((p.value / max) * (height - 2)));
     const fill = p.value === 0 ? ZERO_COLOR : color;
-    const rect = `<rect x="${x}" y="${height - h}" width="${barW}" height="${h}" fill="${fill}" rx="1"/>`;
+    const rect = `<rect x="${x}" y="${height - h}" width="${barW}" height="${h}" style="fill:${fill}"/>`;
     x += barW + 1;
     return rect;
   });
@@ -57,7 +59,7 @@ function noShipmentsNote(series: HormuzSeries[], height = 52): string | null {
   if (!series.length || series.some(p => p.value !== 0)) return null;
   const from = series[0]!.date.slice(5);
   const to = series[series.length - 1]!.date.slice(5);
-  return `<div class="hz-no-shipments" style="height:${height}px;display:flex;align-items:center;color:var(--text-dim);font-size:calc(10px * var(--wm-panel-effective-scale, 1));border-bottom:1px dashed ${ZERO_COLOR}">${escapeHtml(t('components.hormuzTracker.noShipments', { from, to }))}</div>`;
+  return `<div class="hz-no-shipments" style="height:${height}px;display:flex;align-items:center;color:var(--text-dim);font-size:calc(var(--fs-xs) * var(--wm-panel-effective-scale, 1));border-bottom:1px dashed ${ZERO_COLOR}">${escapeHtml(t('components.hormuzTracker.noShipments', { from, to }))}</div>`;
 }
 
 /** Newest day across the WTO series: the date the charts are current to. */
@@ -71,7 +73,7 @@ function latestSeriesDate(charts: HormuzChart[]): string {
 }
 
 function renderChart(chart: HormuzChart, idx: number): string {
-  const color = CHART_COLORS[idx % CHART_COLORS.length] ?? '#3498db';
+  const color = CHART_COLORS[idx % CHART_COLORS.length] ?? 'var(--semantic-info)';
   const last = chart.series[chart.series.length - 1];
   const lastVal = last ? Number(last.value).toFixed(0) : t('components.hormuzTracker.notAvailable');
   const lastDate = last ? last.date.slice(5) : '';
@@ -81,8 +83,8 @@ function renderChart(chart: HormuzChart, idx: number): string {
   return `
     <div class="hz-chart" style="margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px">
-        <span style="font-size:calc(10px * var(--wm-panel-effective-scale, 1));color:var(--text-dim);text-transform:uppercase;letter-spacing:0.04em">${escapeHtml(chart.title)}</span>
-        <span style="font-size:calc(11px * var(--wm-panel-effective-scale, 1));font-weight:600;color:${color}">${escapeHtml(lastVal)} <span style="font-size:calc(9px * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">${unit} · ${escapeHtml(lastDate)}</span></span>
+        <span style="font-size:calc(var(--fs-xs) * var(--wm-panel-effective-scale, 1));color:var(--text-dim);text-transform:uppercase;letter-spacing:var(--tracking-caps)">${escapeHtml(chart.title)}</span>
+        <span style="font-size:calc(var(--fs-sm) * var(--wm-panel-effective-scale, 1));font-weight:var(--fw-strong);color:${semanticText(color)}">${escapeHtml(lastVal)} <span style="font-size:calc(var(--fs-2xs) * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">${unit} · ${escapeHtml(lastDate)}</span></span>
       </div>
       <div style="position:relative">${noShipmentsNote(chart.series) ?? barChart(chart.series, color, unit)}</div>
     </div>`;
@@ -316,11 +318,11 @@ export class HormuzPanel extends Panel {
   private renderPanel(): void {
     if (!this.data) return;
     const d = this.data;
-    const sColor = statusColor(d.status);
+    const sTone = statusTone(d.status);
 
     const charts = d.charts.length
       ? d.charts.map((c, i) => renderChart(c, i)).join('')
-      : `<div style="color:var(--text-dim);font-size:calc(11px * var(--wm-panel-effective-scale, 1));padding:8px 0">${escapeHtml(t('components.hormuzTracker.chartUnavailable'))}</div>`;
+      : `<div style="color:var(--text-dim);font-size:calc(var(--fs-sm) * var(--wm-panel-effective-scale, 1));padding:8px 0">${escapeHtml(t('components.hormuzTracker.chartUnavailable'))}</div>`;
 
     // The charts refresh daily; WTO's written commentary does not. Lead with the
     // data date so a months-old commentary date does not read as stale data.
@@ -329,20 +331,20 @@ export class HormuzPanel extends Panel {
       dataDate ? t('components.hormuzTracker.dataThrough', { date: dataDate }) : '',
       d.updatedDate ? t('components.hormuzTracker.analysisDate', { date: d.updatedDate }) : '',
     ].filter(Boolean).join(' · ');
-    const dateStr = dateLabels ? `<span style="font-size:calc(10px * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">${escapeHtml(dateLabels)}</span>` : '';
+    const dateStr = dateLabels ? `<span style="font-size:calc(var(--fs-xs) * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">${escapeHtml(dateLabels)}</span>` : '';
     const dependencies = this.renderDependencies();
 
     const html = `
       <div style="padding:12px 14px;position:relative">
-        <div class="hz-tip" style="position:fixed;pointer-events:none;background:rgba(15,17,26,0.95);border:1px solid rgba(255,255,255,0.15);border-radius:4px;padding:3px 8px;font-size:calc(10px * var(--wm-panel-effective-scale, 1));color:#fff;white-space:nowrap;z-index:9999;opacity:0;transition:opacity 0.08s;letter-spacing:0.02em"></div>
+        <div class="hz-tip" style="position:fixed;pointer-events:none;background:var(--surface);border:1px solid var(--overlay-heavy);border-radius:var(--radius-sm);padding:3px 8px;font-size:calc(var(--fs-xs) * var(--wm-panel-effective-scale, 1));color:var(--text);white-space:nowrap;z-index:9999;opacity:0;transition:opacity 0.08s;letter-spacing:0.02em"></div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-          <span style="background:${sColor};color:#fff;font-size:calc(9px * var(--wm-panel-effective-scale, 1));font-weight:700;padding:2px 6px;border-radius:3px;letter-spacing:0.08em">${d.status.toUpperCase()}</span>
+          <span class="wm-badge" style="color:var(--semantic-${sTone}-text, var(--semantic-${sTone}));background:color-mix(in srgb, var(--semantic-${sTone}) var(--tint), transparent);border-color:color-mix(in srgb, var(--semantic-${sTone}) var(--tint-line), transparent)">${escapeHtml(d.status.toUpperCase())}</span>
           ${dateStr}
         </div>
-        <div style="font-size:calc(9px * var(--wm-panel-effective-scale, 1));color:var(--text-dim);margin-bottom:6px">${escapeHtml(t('components.hormuzTracker.indexNote'))}</div>
+        <div style="font-size:calc(var(--fs-xs) * var(--wm-panel-effective-scale, 1));color:var(--text-dim);margin-bottom:6px">${escapeHtml(t('components.hormuzTracker.indexNote'))}</div>
         <div>${charts}</div>
         ${dependencies}
-        <div style="margin-top:4px;font-size:calc(9px * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">
+        <div style="margin-top:4px;font-size:calc(var(--fs-2xs) * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">
           ${escapeHtml(t('components.hormuzTracker.sourcePrefix'))} <a href="${escapeHtml(d.attribution.url)}" target="_blank" rel="noopener" style="color:var(--text-dim);text-decoration:underline">${escapeHtml(d.attribution.source)}</a>
         </div>
       </div>`;

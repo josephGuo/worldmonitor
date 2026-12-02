@@ -377,6 +377,7 @@
                   "mcp-jmespath",
                   "mcp-error-catalog",
                   "api-oauth",
+                  "enterprise-managed-auth",
                   "api-notifications"
                 ]
               }
@@ -425,6 +426,8 @@
                 "icon": "book-open",
                 "pages": [
                   "api-reference",
+                  "armed-conflicts-python",
+                  "chokepoint-status-api",
                   "api-versioning"
                 ]
               },
@@ -1028,6 +1031,7 @@
                   "zh/mcp-jmespath",
                   "zh/mcp-error-catalog",
                   "zh/api-oauth",
+                  "zh/enterprise-managed-auth",
                   "zh/api-notifications"
                 ]
               }
@@ -1076,6 +1080,8 @@
                 "icon": "book-open",
                 "pages": [
                   "zh/api-reference",
+                  "zh/armed-conflicts-python",
+                  "zh/chokepoint-status-api",
                   "zh/api-versioning"
                 ]
               },
@@ -1376,6 +1382,18 @@
     {
       "source": "/contact",
       "destination": "/support"
+    },
+    {
+      "source": "/terminal-dashboard",
+      "destination": "/cli-dashboard"
+    },
+    {
+      "source": "/desktop",
+      "destination": "/desktop-app"
+    },
+    {
+      "source": "/oauth-server",
+      "destination": "/api-oauth"
     }
   ]
 }
