@@ -140,7 +140,7 @@ import {
 } from '../../../_shared/cache-keys';
 import { getRelayBaseUrl, getRelayHeaders } from '../../../_shared/relay';
 import { writeHeadlineHistory } from './_headline-history';
-import diplomacyKeywordsData from '../../../../shared/diplomacy-keywords.json';
+import diplomacyKeywordsData from '../../../../scripts/shared/diplomacy-keywords.json';
 import { normalizeFeedDateZone } from '../../../../shared/feed-date-zone.js';
 import { NEWS_LANGUAGES } from '../../../../src/shared/public-rpc-cache';
 // #6428: entity corroboration must count publishers, not feed labels.
@@ -3129,7 +3129,7 @@ export function alertPoolItems(servable: readonly ParsedItem[], served: readonly
       && !item.isOpinion
       && !item.isFeelGood
       && !item.isEphemeralLiveCoverage
-      && !isNonEventAlertHeadline(item.title, item.link))
+      && !isNonEventAlertHeadline(item.title, item.link, item.originPublisher || item.source))
     .sort((a, b) => b.publishedAt - a.publishedAt)
     .filter(item => !taken.has(item.title) && taken.add(item.title))
     .slice(0, ALERT_POOL_MAX_ITEMS)
