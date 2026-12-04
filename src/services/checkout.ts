@@ -43,7 +43,11 @@ import {
   postCreateCheckout,
 } from './checkout-transport';
 import { runNoUserPath } from './checkout-no-user-policy';
-import { buildCheckoutReportTags, shouldSkipSentryForAction } from './checkout-sentry-policy';
+import {
+  buildCheckoutReportFingerprint,
+  buildCheckoutReportTags,
+  shouldSkipSentryForAction,
+} from './checkout-sentry-policy';
 import { isEntitled, onEntitlementChange } from './entitlements';
 import {
   CLASSIC_AUTO_DISMISS_MS,
@@ -56,7 +60,9 @@ import {
 import { startEntitlementWait } from './checkout-entitlement-wait';
 import { isAffiliateCode, loadActiveReferral } from './referral-capture';
 import {
+  trackCheckoutEntitlementTimeout,
   trackCheckoutStart,
+  trackCheckoutUnavailable,
   type CheckoutAttribution,
   type CheckoutContext,
   type CheckoutSurface,
@@ -66,6 +72,11 @@ import {
   parseCheckoutContext,
   resolveCheckoutContext,
 } from '../../shared/checkout-attribution';
+import { resolveDashboardCheckoutFallbackUrl } from '../../shared/checkout-api-origin';
+import {
+  classifyCheckoutUnavailableHttpStatus,
+  classifyCheckoutUnavailableThrown,
+} from '../../shared/checkout-unavailable-telemetry';
 import { showDuplicateSubscriptionDialog } from './checkout-duplicate-dialog';
 import { showCheckoutConfirmDialog } from './checkout-dialog-factory';
 import { extractBillingErrorKind } from './_billing-error';
@@ -765,6 +776,7 @@ export async function startCheckout(
     if (!token) {
       const error = classifySyntheticCheckoutError('session_expired');
       reportCheckoutError(error, { productId, action: 'no-token' });
+      trackCheckoutUnavailable('no_token', productId);
       renderCheckoutErrorSurface(error, fallbackToPricingPage, checkoutContext);
       return false;
     }
@@ -775,6 +787,7 @@ export async function startCheckout(
     // WORLDMONITOR-Q4: without this, every transient was a lost checkout.
     const resp = await postCreateCheckout(createDefaultCheckoutTransportDeps(), {
       url: '/api/create-checkout',
+      fallbackUrl: resolveDashboardCheckoutFallbackUrl(desktopRuntime),
       token,
       payload: {
         productId,
@@ -921,6 +934,9 @@ export async function startCheckout(
         openSignIn();
         return false;
       }
+      if (error.code !== 'rate_limited' && error.retryAfterSeconds === undefined) {
+        trackCheckoutUnavailable(classifyCheckoutUnavailableHttpStatus(resp.status), productId);
+      }
       renderCheckoutErrorSurface(error, fallbackToPricingPage, checkoutContext);
       return false;
     }
@@ -958,6 +974,7 @@ export async function startCheckout(
         undefined,
         snapshotUpstreamResponse(resp, rawSuccessText),
       );
+      trackCheckoutUnavailable('unparsable_body', productId);
       renderCheckoutErrorSurface(unparsableBodyError, fallbackToPricingPage, checkoutContext);
       return false;
     }
@@ -998,6 +1015,7 @@ export async function startCheckout(
             retryable: true,
           };
           reportCheckoutError(handoffError, { productId, action: 'desktop-handoff-failed' });
+          trackCheckoutUnavailable('desktop_handoff_failed', productId);
           renderCheckoutErrorSurface(handoffError, fallbackToPricingPage, checkoutContext);
           return false;
         }
@@ -1035,10 +1053,12 @@ export async function startCheckout(
       // redaction deny-list would silently outrun any schema change.
       snapshotUpstreamBodyKeys(resp, result),
     );
+    trackCheckoutUnavailable('missing_checkout_url', productId);
     renderCheckoutErrorSurface(missingUrlError, fallbackToPricingPage, checkoutContext);
     return false;
   } catch (err) {
     const error = classifyThrownCheckoutError(err);
+    trackCheckoutUnavailable(classifyCheckoutUnavailableThrown(err), productId);
     reportCheckoutError(error, { productId, action: 'exception' }, err);
     renderCheckoutErrorSurface(error, fallbackToPricingPage, checkoutContext);
     return false;
@@ -1100,8 +1120,20 @@ function reportCheckoutError(
   upstream?: UpstreamSnapshot,
 ): void {
   const level = checkoutErrorTelemetryLevel(error);
+  const errorName = caught instanceof Error
+    ? caught.name || 'Error'
+    : caught !== undefined
+      ? 'ThrownValue'
+      : undefined;
   const payload = {
     level,
+    fingerprint: buildCheckoutReportFingerprint({
+      surface: 'dashboard',
+      action: context.action,
+      code: error.code,
+      httpStatus: error.httpStatus,
+      errorName,
+    }),
     tags: buildCheckoutReportTags({
       action: context.action,
       code: error.code,
@@ -1362,9 +1394,11 @@ export function showCheckoutSuccess(
         if (state === 'active') _currentBannerCleanup = null;
       },
       onTimeoutReport: () => {
+        trackCheckoutEntitlementTimeout();
         enqueueSentryCall((s) => s.captureMessage('Checkout entitlement-activation timeout', {
           level: 'warning',
           tags: { component: 'dodo-checkout', action: 'entitlement-timeout' },
+          fingerprint: ['dodo-checkout', 'entitlement-timeout'],
         }));
       },
     },

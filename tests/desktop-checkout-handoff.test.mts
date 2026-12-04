@@ -246,6 +246,8 @@ const stubSources: Record<string, string> = {
     export const trackCheckoutStart = (_productId, _authed, surface, _attribution, context) => (
       context ?? { eventSurface: surface, origin: { kind: 'dashboard' } }
     );
+    export const trackCheckoutUnavailable = () => {};
+    export const trackCheckoutEntitlementTimeout = () => {};
   `,
   './auth-state': `
     export const subscribeAuthState = (listener) => {
