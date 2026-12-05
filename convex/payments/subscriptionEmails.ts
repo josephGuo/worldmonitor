@@ -14,7 +14,10 @@ import { buildCancellationConfirmEmail } from "./cancellationEmailCopy";
 import { findEmailSuppression, isSuppressionReasonBlocked } from "../emailSuppressions";
 import { signDunningPortalToken } from "../lib/identitySigning";
 import { buildUnsubscribeUrl, listUnsubscribeHeaders } from "../lib/emailUnsubscribe";
+import { lookupVerifiedAccountEmail } from "../lib/notificationEmail";
 import { ResendSendError, sendResendEmail, type EmailPurpose } from "../lib/resendEmail";
+import { extractDomain, isCorporateDomain } from "../lib/emailDomain";
+import { isReservedEmailDomain } from "../../shared/free-email-domains";
 import {
   accessEndAt,
   billingDeletionForEvent,
@@ -69,6 +72,45 @@ const PRO_PLANS = new Set([
  * notifications pass `replyTo: null` so replies don't self-loop back to
  * ADMIN_EMAIL. Returns false when the recipient is suppressed.
  */
+async function sendEmailWithDetails(
+  ctx: Pick<ActionCtx, "runQuery">,
+  apiKey: string,
+  to: string,
+  subject: string,
+  html: string,
+  options: {
+    replyTo: string | null;
+    purpose?: EmailPurpose;
+    from?: string;
+    cc?: readonly string[];
+    headers?: Record<string, string>;
+    idempotencyKey?: string;
+  },
+): Promise<{ sent: boolean; cc: string[] }> {
+  try {
+    const result = await sendResendEmail(ctx, {
+      apiKey,
+      from: options.from ?? FROM,
+      to,
+      ...(options.cc && options.cc.length > 0 ? { cc: options.cc } : {}),
+      subject,
+      html,
+      replyTo: options.replyTo,
+      purpose: options.purpose ?? "transactional",
+      headers: options.headers,
+      ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+    });
+    if (!result.sent) return { sent: false, cc: [] };
+    return { sent: true, cc: result.cc ?? [] };
+  } catch (err) {
+    const msg = err instanceof ResendSendError
+      ? `[subscriptionEmails] Resend ${err.status}: ${err.body}`
+      : `[subscriptionEmails] Resend request failed: ${err instanceof Error ? err.message : String(err)}`;
+    console.error(msg);
+    throw new Error(msg);
+  }
+}
+
 async function sendEmail(
   ctx: Pick<ActionCtx, "runQuery">,
   apiKey: string,
@@ -79,30 +121,13 @@ async function sendEmail(
     replyTo: string | null;
     purpose?: EmailPurpose;
     from?: string;
+    cc?: readonly string[];
     headers?: Record<string, string>;
     idempotencyKey?: string;
   },
 ): Promise<boolean> {
-  try {
-    const result = await sendResendEmail(ctx, {
-      apiKey,
-      from: options.from ?? FROM,
-      to,
-      subject,
-      html,
-      replyTo: options.replyTo,
-      purpose: options.purpose ?? "transactional",
-      headers: options.headers,
-      ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
-    });
-    return result.sent;
-  } catch (err) {
-    const msg = err instanceof ResendSendError
-      ? `[subscriptionEmails] Resend ${err.status}: ${err.body}`
-      : `[subscriptionEmails] Resend request failed: ${err instanceof Error ? err.message : String(err)}`;
-    console.error(msg);
-    throw new Error(msg);
-  }
+  const { sent } = await sendEmailWithDetails(ctx, apiKey, to, subject, html, options);
+  return sent;
 }
 
 function featureCardsHtml(planKey: string): string {
@@ -644,6 +669,11 @@ const sendSubscriptionEmailsArgs = {
   // email in `userEmail`. Adds the sign-in line to the welcome, a pointer
   // email to the checkout inbox, and the Billing Email row for admin.
   checkoutEmail: v.optional(v.string()),
+  // Corporate domains on which `userId` already held an active paid-through
+  // subscription before this activation (snapshotted in the activation
+  // mutation so back-to-back checkouts never hide the first expansion alert).
+  // Optional so jobs queued before this field existed still validate.
+  priorCorporateDomains: v.optional(v.array(v.string())),
   // Optional so jobs queued before this field existed still validate.
   conversion: v.optional(conversionContextValidator),
 };
@@ -722,8 +752,281 @@ export const sendSubscriptionEmails = internalAction({
     // is rarely the question being asked when this email lands.
     if (!await canSend()) return;
     await sendAdminNewSubscriptionAlert(ctx, apiKey, args, { final: false });
+
+    // 3. Admin corporate-domain expansion alert — fires when a 2nd+ distinct
+    // paid user subscribes from the same non-free corporate domain so sales/ops
+    // can offer team consolidation (API Business / Enterprise seats).
+    if (!await canSend()) return;
+    await sendAdminCorporateExpansionAlerts(ctx, apiKey, args);
   },
 });
+
+const CORPORATE_PEER_PAGE_SIZE = 100;
+const CORPORATE_PEER_MAX_PAGES = 50;
+const CORPORATE_PEER_HTML_CAP = 20;
+
+export type CorporateDomainPeer = {
+  userId: string;
+  email: string;
+  planKey: string;
+};
+
+/**
+ * Extract unique corporate domains eligible for multi-seat expansion alerts
+ * from a new subscriber's login and billing emails. Excludes free/consumer
+ * providers, disposable domains (via `isCorporateDomain`), RFC 2606 reserved
+ * domains, and `worldmonitor.app`.
+ */
+export function extractCorporateDomainsForExpansion(
+  userEmail: string,
+  checkoutEmail?: string,
+): string[] {
+  const seen = new Set<string>();
+  const domains: string[] = [];
+  for (const raw of [userEmail, checkoutEmail]) {
+    if (!raw || !isCorporateDomain(raw)) continue;
+    const domain = extractDomain(raw);
+    if (!domain) continue;
+    if (isReservedEmailDomain(domain)) continue;
+    if (domain === OWN_DOMAIN || domain.endsWith(`.${OWN_DOMAIN}`)) continue;
+    if (seen.has(domain)) continue;
+    seen.add(domain);
+    domains.push(domain);
+  }
+  return domains;
+}
+
+/**
+ * Bounded paginated scan of active, paid-through subscriptions for other
+ * distinct users sharing `domain` (on either their billing or login email).
+ */
+export const scanCorporateDomainPeerPage = internalQuery({
+  args: {
+    domain: v.string(),
+    excludeUserId: v.string(),
+    newSubscriptionId: v.optional(v.string()),
+    skipPriorCheck: v.optional(v.boolean()),
+    asOf: v.number(),
+    cursor: v.optional(v.union(v.string(), v.null())),
+  },
+  handler: async (ctx, args) => {
+    // Fallback for in-flight jobs queued before `priorCorporateDomains` was
+    // snapshotted in the activation mutation: check on page 0 whether the buyer
+    // already held another active paid-through subscription on this domain.
+    if (!args.cursor && !args.skipPriorCheck) {
+      const ownSubs = await ctx.db
+        .query("subscriptions")
+        .withIndex("by_userId", (q) => q.eq("userId", args.excludeUserId))
+        .collect();
+      const ownUser = await ctx.db
+        .query("users")
+        .withIndex("by_userId", (q) => q.eq("userId", args.excludeUserId))
+        .first();
+      const ownLoginEmail = (ownUser?.normalizedEmail ?? ownUser?.email)?.trim() || "";
+      const ownLoginMatches = ownLoginEmail !== "" && extractDomain(ownLoginEmail) === args.domain;
+      let priorMatchingCount = 0;
+      for (const sub of ownSubs) {
+        if (sub.status !== "active" || sub.currentPeriodEnd <= args.asOf) continue;
+        if (args.newSubscriptionId && sub.dodoSubscriptionId === args.newSubscriptionId) continue;
+        if (ownLoginMatches) {
+          priorMatchingCount++;
+          continue;
+        }
+        const ownBilling = await resolveBillingRecipient(ctx, sub);
+        if (ownBilling && extractDomain(ownBilling) === args.domain) {
+          priorMatchingCount++;
+        }
+      }
+      const alreadyCounted = args.newSubscriptionId
+        ? priorMatchingCount >= 1
+        : priorMatchingCount >= 2;
+      if (alreadyCounted) {
+        return {
+          alreadyCounted: true,
+          peers: [] as CorporateDomainPeer[],
+          continueCursor: "",
+          isDone: true,
+        };
+      }
+    }
+
+    const page = await ctx.db
+      .query("subscriptions")
+      .withIndex("by_status_currentPeriodEnd", (q) =>
+        q.eq("status", "active").gt("currentPeriodEnd", args.asOf),
+      )
+      .paginate({ numItems: CORPORATE_PEER_PAGE_SIZE, cursor: args.cursor ?? null });
+
+    const peers: CorporateDomainPeer[] = [];
+    const matchedUsers = new Set<string>();
+    const loginEmailCache = new Map<string, string | null>();
+
+    for (const sub of page.page) {
+      if (sub.userId === args.excludeUserId) continue;
+      if (sub.userId.startsWith("deleted:")) continue;
+      if (matchedUsers.has(sub.userId)) continue;
+
+      const billingEmail = await resolveBillingRecipient(ctx, sub);
+      if (billingEmail && extractDomain(billingEmail) === args.domain) {
+        matchedUsers.add(sub.userId);
+        peers.push({ userId: sub.userId, email: billingEmail, planKey: sub.planKey });
+        continue;
+      }
+
+      let loginEmail = loginEmailCache.get(sub.userId);
+      if (loginEmail === undefined) {
+        const userRow = await ctx.db
+          .query("users")
+          .withIndex("by_userId", (q) => q.eq("userId", sub.userId))
+          .first();
+        loginEmail = (userRow?.normalizedEmail ?? userRow?.email)?.trim() || null;
+        loginEmailCache.set(sub.userId, loginEmail);
+      }
+      if (loginEmail && extractDomain(loginEmail) === args.domain) {
+        matchedUsers.add(sub.userId);
+        peers.push({ userId: sub.userId, email: loginEmail, planKey: sub.planKey });
+      }
+    }
+
+    return {
+      alreadyCounted: false,
+      peers,
+      continueCursor: page.continueCursor,
+      isDone: page.isDone,
+    };
+  },
+});
+
+export function adminCorporateExpansionHtml(args: {
+  domain: string;
+  totalPaidUsers: number;
+  truncated?: boolean;
+  newSubscriber: {
+    userId: string;
+    email: string;
+    checkoutEmail?: string;
+    planKey: string;
+  };
+  existingPeers: CorporateDomainPeer[];
+}): string {
+  const planName = PLAN_DISPLAY[args.newSubscriber.planKey] ?? args.newSubscriber.planKey;
+  const countLabel = `${args.totalPaidUsers}${args.truncated ? "+" : ""}`;
+  const visiblePeers = args.existingPeers.slice(0, CORPORATE_PEER_HTML_CAP);
+  const hiddenCount = args.existingPeers.length - visiblePeers.length;
+  const peerRows = visiblePeers
+    .map((peer) => {
+      const peerPlan = PLAN_DISPLAY[peer.planKey] ?? peer.planKey;
+      return `<tr>
+        <td style="color: #fff; padding-right: 16px;">${escapeHtml(peer.email)}</td>
+        <td style="color: #ccc; padding-right: 16px;">${escapeHtml(peerPlan)}</td>
+        <td style="color: #888; font-size: 12px;">${escapeHtml(peer.userId)}</td>
+      </tr>`;
+    })
+    .join("");
+  const moreRow = hiddenCount > 0
+    ? `<tr><td colspan="3" style="color: #888; padding-top: 6px;">…and ${hiddenCount} more active paid user${hiddenCount === 1 ? "" : "s"}</td></tr>`
+    : "";
+
+  return `<div style="font-family: monospace; padding: 20px; background: #0a0a0a; color: #e0e0e0;">
+        <p style="color: #fbbf24; font-size: 16px; font-weight: bold;">Corporate Domain Expansion Signal</p>
+        <p style="color: #ccc; font-size: 13px; margin: 0 0 14px;">${escapeHtml(countLabel)} distinct active paid users now share <strong>@${escapeHtml(args.domain)}</strong> — candidate for team / Enterprise seat consolidation.</p>
+        <table style="font-size: 14px; line-height: 1.8; margin-bottom: 16px;">
+          <tr><td style="color: #888; padding-right: 16px;">Domain:</td><td style="color: #fff;">${escapeHtml(args.domain)}</td></tr>
+          <tr><td style="color: #888; padding-right: 16px;">Active Paid Users:</td><td style="color: #fbbf24; font-weight: bold;">${escapeHtml(countLabel)}</td></tr>
+          <tr><td style="color: #888; padding-right: 16px;">New Subscriber:</td><td style="color: #fff;">${escapeHtml(args.newSubscriber.email)} (${escapeHtml(planName)})</td></tr>
+          ${args.newSubscriber.checkoutEmail ? `<tr><td style="color: #888; padding-right: 16px;">Billing Email:</td><td style="color: #fff;">${escapeHtml(args.newSubscriber.checkoutEmail)}</td></tr>` : ""}
+          <tr><td style="color: #888; padding-right: 16px;">New User ID:</td><td style="color: #fff; font-size: 12px;">${escapeHtml(args.newSubscriber.userId)}</td></tr>
+        </table>
+        <p style="color: #888; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin: 0 0 6px;">Existing Active Paid Users on @${escapeHtml(args.domain)}</p>
+        <table style="font-size: 13px; line-height: 1.7;">
+          ${peerRows}
+          ${moreRow}
+        </table>
+      </div>`;
+}
+
+async function sendAdminCorporateExpansionAlerts(
+  ctx: ActionCtx,
+  apiKey: string,
+  args: ObjectType<typeof sendSubscriptionEmailsArgs>,
+): Promise<void> {
+  const domains = extractCorporateDomainsForExpansion(args.userEmail, args.checkoutEmail);
+  if (domains.length === 0) return;
+
+  const hasPriorSnapshot = args.priorCorporateDomains !== undefined;
+  const priorSet = new Set(args.priorCorporateDomains ?? []);
+  const now = Date.now();
+  const asOf = typeof args.eventAt === "number" ? Math.min(now, args.eventAt) : now;
+
+  for (const domain of domains) {
+    if (priorSet.has(domain)) continue;
+    try {
+      const peersByUserId = new Map<string, CorporateDomainPeer>();
+      let cursor: string | null = null;
+      let isDone = false;
+      for (let pageIndex = 0; pageIndex < CORPORATE_PEER_MAX_PAGES; pageIndex++) {
+        const page: {
+          alreadyCounted: boolean;
+          peers: CorporateDomainPeer[];
+          continueCursor: string;
+          isDone: boolean;
+        } = await ctx.runQuery(internal.payments.subscriptionEmails.scanCorporateDomainPeerPage, {
+          domain,
+          excludeUserId: args.userId,
+          newSubscriptionId: args.subscriptionId,
+          skipPriorCheck: hasPriorSnapshot,
+          asOf,
+          cursor,
+        });
+        if (page.alreadyCounted) {
+          peersByUserId.clear();
+          isDone = true;
+          break;
+        }
+        for (const peer of page.peers) {
+          if (!peersByUserId.has(peer.userId)) peersByUserId.set(peer.userId, peer);
+        }
+        isDone = page.isDone;
+        if (isDone) break;
+        cursor = page.continueCursor;
+      }
+
+      if (peersByUserId.size === 0) continue;
+
+      const totalPaidUsers = peersByUserId.size + 1;
+      const truncated = !isDone;
+      const safeDomain = domain.replace(/[\r\n\0]/g, "");
+      const countLabel = `${totalPaidUsers}${truncated ? "+" : ""}`;
+      await sendEmail(
+        ctx,
+        apiKey,
+        ADMIN_EMAIL,
+        `[WM] Corporate Expansion: ${countLabel} paid users at ${safeDomain}`,
+        adminCorporateExpansionHtml({
+          domain: safeDomain,
+          totalPaidUsers,
+          truncated,
+          newSubscriber: {
+            userId: args.userId,
+            email: args.userEmail,
+            checkoutEmail: args.checkoutEmail,
+            planKey: args.planKey,
+          },
+          existingPeers: [...peersByUserId.values()],
+        }),
+        { replyTo: null },
+      );
+      console.log(
+        `[subscriptionEmails] Corporate expansion alert sent for ${safeDomain} (${countLabel} paid users)`,
+      );
+    } catch (err) {
+      // sentry-coverage-ok best-effort admin expansion signal in Convex action (no silent-capture helper; must not abort sibling domain checks)
+      console.error(
+        `[subscriptionEmails] Corporate expansion alert failed for ${domain} (continuing): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+}
 
 /**
  * Send the admin new-subscription alert with the recorded charge. When the
@@ -1098,12 +1401,18 @@ export const sendReactivationEmail = internalAction({
 // Dunning + winback lifecycle (#4932)
 //
 // on_hold (payment failed):  day-0 email scheduled by the webhook handler,
-// day-10 and day-18 reminders and a day-25 final notice scheduled by the
-// daily cron scan. Dodo sends its own on-hold emails on days 1, 3, 5 and 7,
-// so ours cover the rest of Dodo's retry window (retries at 10.5, 15.5,
-// 22.5 and 29.5 days with a 30-day recovery window). Every send is
-// re-validated against live state (still on_hold, same episode, recipient
-// not suppressed, step not already sent) so recovery/replay races are safe.
+// day-6 and day-14 reminders and a day-21 final notice scheduled by the daily
+// cron scan. Measured from live Dodo retry history (Apr–Dec 2026), Dodo's own
+// on-hold emails fire on days 1, 3, 5 and 7 and its 8-attempt retry schedule
+// finishes at day 22.5 (retries at 0.5, 1.5, 3.5, 6.5, 10.5, 15.5 and 22.5d):
+//   - day-6 runs on the first daily scan at >=6d (up to 24h before paid access
+//     pauses on day 7, less if the hold began shortly after a scan or pacing
+//     delays delivery) without colliding with Dodo's day-5/day-7 mail
+//   - day-14 runs ahead of Dodo's day-15.5 retry #7
+//   - day-21 final notice runs up to 36h before Dodo's final day-22.5 retry #8
+// Every send is re-validated against live state (still on_hold, same episode,
+// recipient not suppressed, step not already sent) so recovery/replay races
+// are safe.
 //
 // cancelled: one winback email ~30 days after ACCESS ends (currentPeriodEnd
 // — not cancelledAt: an annual who cancels months early must still get it
@@ -1118,8 +1427,17 @@ const DAY_MS = 86_400_000;
 // Resend slot wait; a scan copy started then could pass the ledger check
 // before either records and send the email twice.
 export const DUNNING_DAY0_RETRY_MIN_AGE_MS = 60 * 60 * 1000;
-// Retired schedule: the scan no longer enqueues day-3 or day-7. The steps stay
-// valid so sends queued before the change still run and ledger rows still parse.
+// Lookback before episodeAnchor when reading `paymentEvents` for the episode's
+// latest failed charge — tolerates `payment.failed` arriving slightly ahead of
+// `subscription.on_hold` without ever bleeding in a prior billing cycle's code.
+const FAILURE_EVENT_LOOKBACK_MS = 60 * 60 * 1000;
+// Active schedule: day 0 (webhook), day 6, day 14, day 21 (final notice).
+export const DUNNING_DAY6_AGE_MS = 6 * DAY_MS;
+export const DUNNING_DAY14_AGE_MS = 14 * DAY_MS;
+export const DUNNING_DAY21_AGE_MS = 21 * DAY_MS;
+// Retired schedules: the scan no longer enqueues day-3, day-7, day-10, day-18
+// or day-25. The steps stay valid so sends queued before a schedule change
+// still run and ledger rows still parse.
 export const DUNNING_DAY3_AGE_MS = 3 * DAY_MS;
 export const DUNNING_DAY7_AGE_MS = 7 * DAY_MS;
 export const DUNNING_DAY10_AGE_MS = 10 * DAY_MS;
@@ -1127,7 +1445,7 @@ export const DUNNING_DAY18_AGE_MS = 18 * DAY_MS;
 export const DUNNING_DAY25_AGE_MS = 25 * DAY_MS;
 // A hold whose paid period already ended is dunned only within this window,
 // so a stale or very late on_hold row never gets a backlog final notice.
-export const DUNNING_ENDED_PERIOD_MAX_AGE_MS = DUNNING_DAY25_AGE_MS + 3 * DAY_MS;
+export const DUNNING_ENDED_PERIOD_MAX_AGE_MS = DUNNING_DAY21_AGE_MS + 3 * DAY_MS;
 // Winback window bounds, measured from currentPeriodEnd (access end).
 export const WINBACK_MIN_AGE_MS = 30 * DAY_MS;
 export const WINBACK_MAX_AGE_MS = 60 * DAY_MS;
@@ -1139,6 +1457,46 @@ export const WINBACK_MAX_AGE_MS = 60 * DAY_MS;
 // Three days outlives a multi-day Resend outage while keeping the message
 // timely enough to still be about a cancellation the subscriber remembers.
 export const CANCELLATION_CONFIRM_RETRY_MAX_AGE_MS = 3 * DAY_MS;
+
+/**
+ * Dodo / card-network decline codes where automatic retries on the same card
+ * will not recover the subscription (verified against Apr–Dec 2026 live Dodo
+ * renewal episodes: INVALID_ACCOUNT, INCORRECT_NUMBER, SUBSCRIPTION_NOT_ACTIVE,
+ * MANDATE_REQUIRED_SYSTEM had 0% same-card recovery and stopped after 1 fail;
+ * TRANSACTION_NOT_ALLOWED indicates the card blocks recurring charges).
+ * Soft declines (INSUFFICIENT_FUNDS, CARD_DECLINED, CARD_VELOCITY_EXCEEDED,
+ * NETWORK_TIMEOUT, etc.) are deliberately excluded so retryable holds keep the
+ * standard copy.
+ */
+export const HARD_DECLINE_ERROR_CODES: ReadonlySet<string> = new Set([
+  "INVALID_ACCOUNT",
+  "INCORRECT_NUMBER",
+  "EXPIRED_CARD",
+  "LOST_CARD",
+  "STOLEN_CARD",
+  "PICKUP_CARD",
+  "RESTRICTED_CARD",
+  "FRAUDULENT",
+  "PAYMENT_METHOD_UNSUPPORTED",
+  "TRANSACTION_NOT_ALLOWED",
+  "SUBSCRIPTION_NOT_ACTIVE",
+  "MANDATE_REQUIRED_SYSTEM",
+]);
+
+export function isHardDeclineErrorCode(code: string | null | undefined): boolean {
+  if (typeof code !== "string") return false;
+  const normalized = code.trim().toUpperCase();
+  return normalized.length > 0 && HARD_DECLINE_ERROR_CODES.has(normalized);
+}
+
+export function extractPaymentErrorCode(rawPayload: unknown): string | null {
+  if (!rawPayload || typeof rawPayload !== "object") return null;
+  const record = rawPayload as Record<string, unknown>;
+  const raw = record.error_code ?? record.failure_code;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 const APP_ORIGIN = "https://www.worldmonitor.app";
 const DASHBOARD_URL = `${APP_ORIGIN}/dashboard`;
@@ -1159,9 +1517,12 @@ export const RESEND_SLOT_COUNTER = "dunning_resend_next_slot";
 const dunningStepValidator = v.union(
   v.literal("dunning_day0"),
   v.literal("dunning_day3"),
+  v.literal("dunning_day6"),
   v.literal("dunning_day7"),
   v.literal("dunning_day10"),
+  v.literal("dunning_day14"),
   v.literal("dunning_day18"),
+  v.literal("dunning_day21"),
   v.literal("dunning_day25"),
   v.literal("winback_day30"),
   v.literal("cancellation_confirm"),
@@ -1169,9 +1530,12 @@ const dunningStepValidator = v.union(
 type DunningStep =
   | "dunning_day0"
   | "dunning_day3"
+  | "dunning_day6"
   | "dunning_day7"
   | "dunning_day10"
+  | "dunning_day14"
   | "dunning_day18"
+  | "dunning_day21"
   | "dunning_day25"
   | "winback_day30"
   | "cancellation_confirm";
@@ -1224,11 +1588,36 @@ export const getDunningContext = internalQuery({
       entitlement?.compUntil ?? 0,
     );
 
+    const episodeAnchor = sub.onHoldAt ?? sub.updatedAt;
+    let failureCode: string | null = null;
+    if (sub.status === "on_hold") {
+      // Bounded range-read over this episode's failed charges (latest first).
+      // Lookback tolerates `payment.failed` landing slightly ahead of
+      // `subscription.on_hold`; taking the latest failed charge lets a card
+      // swap mid-episode transition cleanly between hard and soft declines.
+      const recentPayments = await ctx.db
+        .query("paymentEvents")
+        .withIndex("by_userId_occurredAt", (q) =>
+          q
+            .eq("userId", sub.userId)
+            .gte("occurredAt", episodeAnchor - FAILURE_EVENT_LOOKBACK_MS),
+        )
+        .order("desc")
+        .take(25);
+      const latestFailedCharge = recentPayments.find(
+        (event) =>
+          event.dodoSubscriptionId === sub.dodoSubscriptionId &&
+          event.type === "charge" &&
+          event.status === "failed",
+      );
+      failureCode = extractPaymentErrorCode(latestFailedCharge?.rawPayload);
+    }
+
     return {
       userId: sub.userId,
       planKey: sub.planKey,
       status: sub.status,
-      episodeAnchor: sub.onHoldAt ?? sub.updatedAt,
+      episodeAnchor,
       cancelledAt: sub.cancelledAt ?? null,
       cancelScheduledAt: isCancellationScheduled(sub) ? (sub.cancelScheduledAt ?? null) : null,
       currentPeriodEnd: sub.currentPeriodEnd,
@@ -1241,6 +1630,8 @@ export const getDunningContext = internalQuery({
       loginEmailSuppressionReason: loginSuppression?.reason ?? null,
       hasLiveSub,
       entitlementCoveredUntil,
+      failureCode,
+      isHardDecline: isHardDeclineErrorCode(failureCode),
     };
   },
 });
@@ -1264,16 +1655,27 @@ export const wasDunningStepSent = internalQuery({
     episodeAt: v.number(),
   },
   handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("dunningEmails")
-      .withIndex("by_sub_step_episode", (q) =>
-        q
-          .eq("dodoSubscriptionId", args.dodoSubscriptionId)
-          .eq("step", args.step)
-          .eq("episodeAt", args.episodeAt),
-      )
-      .first();
-    return row !== null;
+    const hasStep = async (step: DunningStep) =>
+      (await ctx.db
+        .query("dunningEmails")
+        .withIndex("by_sub_step_episode", (q) =>
+          q
+            .eq("dodoSubscriptionId", args.dodoSubscriptionId)
+            .eq("step", step)
+            .eq("episodeAt", args.episodeAt),
+        )
+        .first()) !== null;
+    if (await hasStep(args.step)) return true;
+    // Enforce every final-notice promise (active day-21 and retired day-7 /
+    // day-25) at send time as well as in the daily scan: once any final notice
+    // is recorded for an episode, no queued reminder or legacy final notice may
+    // follow it.
+    if (args.step.startsWith("dunning_")) {
+      for (const finalStep of ["dunning_day7", "dunning_day21", "dunning_day25"] as const) {
+        if (args.step !== finalStep && (await hasStep(finalStep))) return true;
+      }
+    }
+    return false;
   },
 });
 
@@ -1353,18 +1755,44 @@ export function buildDunningEmail(
   paidUntil?: number,
   unsubscribeUrl?: string | null,
   bouncedBillingEmail?: string,
+  hardDecline = false,
 ): { subject: string; html: string } {
   const stillCovered = typeof accessUntil === "number" && accessUntil > Date.now();
   // Access can outlive the paid period (a comp grant), so the "ends with your
   // paid period" wording is only true while the paid period itself covers.
   const paidCovered = paidUntil === undefined ? stillCovered : paidUntil > Date.now();
+  // When another coverage source (e.g. a comp grant) outlives this
+  // subscription's own grace/paid deadline, use the subscription's `paidUntil`
+  // for payment-fix deadlines rather than promising the later comp date.
+  const hasExtendedOtherCoverage =
+    stillCovered && paidCovered && typeof paidUntil === "number" && typeof accessUntil === "number" && accessUntil > paidUntil;
+  const deadlineUntil = paidCovered && typeof paidUntil === "number" ? paidUntil : accessUntil;
   const bounceNoteHtml = bouncedBillingEmail
     ? `<p style="font-size: 13px; color: #999; margin: 12px 0 0; line-height: 1.5;">Sent to your sign-in email because billing messages to <strong style="color: #fff;">${escapeHtml(bouncedBillingEmail)}</strong> bounced — update your billing email in World Monitor Settings so future receipts and payment notices reach you.</p>`
     : "";
+  const ctaLabel = hardDecline ? "Add a new payment method" : "Update payment method";
   switch (step) {
     case "cancellation_confirm":
       return buildCancellationConfirmEmail(planName, ctaUrl, accessUntil, bouncedBillingEmail);
     case "dunning_day0": {
+      if (hardDecline) {
+        return {
+          subject: stillCovered
+            ? `Action needed: your card was declined — add a new card to keep World Monitor`
+            : `Action needed: your card was declined — add a new card to restore access`,
+          html: dunningEmailShell(
+            "Your card was permanently declined.",
+            (stillCovered && paidCovered
+              ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} charge was rejected by your bank or card issuer, so automatic retries won't go through. ${hasExtendedOtherCoverage ? `Your access continues for now; add a different payment method before ${formatAccessEndDate(deadlineUntil!)}` : `Your access continues until ${formatAccessEndDate(deadlineUntil!)} — add a different payment method before then`} and your subscription resumes immediately. No new checkout needed.</p>`
+              : stillCovered
+              ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} charge was rejected by your bank or card issuer, so automatic retries won't go through. Your access continues until ${formatAccessEndDate(accessUntil!)}; add a different payment method to resume your subscription without a new checkout.</p>`
+              : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} charge was rejected by your bank or card issuer, so automatic retries won't go through. Paid access has already ended. Add a different payment method to restore briefs, alerts and Pro panels immediately. No new checkout needed.</p>`) + bounceNoteHtml,
+            ctaLabel,
+            ctaUrl,
+            "You're receiving this because a payment on your World Monitor subscription was declined.",
+          ),
+        };
+      }
       return {
         subject: stillCovered
           ? `Your World Monitor payment failed — access continues while you fix it`
@@ -1374,7 +1802,45 @@ export function buildDunningEmail(
           (stillCovered
             ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} subscription is paused because the last charge failed — usually an expired card or a bank decline. Your access continues until ${formatAccessEndDate(accessUntil!)}: update your payment method before then and the subscription resumes automatically. No new checkout needed.</p>`
             : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} subscription is paused because the last charge failed — usually an expired card or a bank decline. Paid access has already ended. Update your payment method to restore briefs, alerts and Pro panels. No new checkout needed.</p>`) + bounceNoteHtml,
-          "Update payment method",
+          ctaLabel,
+          ctaUrl,
+          "You're receiving this because a payment on your World Monitor subscription failed.",
+        ),
+      };
+    }
+    case "dunning_day6": {
+      const pausesSoon = stillCovered && paidCovered && !hasExtendedOtherCoverage;
+      const subject = pausesSoon
+        ? `Reminder: your ${planName} access pauses soon — ${hardDecline ? "add a new payment method" : "update your payment method"}`
+        : stillCovered
+        ? `Reminder: ${hardDecline ? "add a new payment method" : "update your payment method"} to keep ${planName}`
+        : `Reminder: ${hardDecline ? "add a new payment method" : "update your payment method"} to restore ${planName}`;
+      const headline = hardDecline
+        ? "Action needed — automatic retries won't fix this card."
+        : pausesSoon
+        ? "Your access pauses soon — 2 minutes to fix."
+        : "Still paused — 2 minutes to fix.";
+      const bodyHtml = pausesSoon
+        ? hardDecline
+          ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} card was rejected by your bank, so automatic retries won't succeed, and your access pauses on ${formatAccessEndDate(deadlineUntil!)}. Adding a different payment method takes about two minutes and keeps briefs, alerts and your Pro panels running.</p>`
+          : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing, and your access pauses on ${formatAccessEndDate(deadlineUntil!)}. Updating your card takes about two minutes and keeps briefs, alerts and your Pro panels running without interruption.</p>`
+        : stillCovered && paidCovered
+        ? hardDecline
+          ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} card was rejected by your bank, so automatic retries won't succeed. Your access continues for now; add a different payment method before ${formatAccessEndDate(deadlineUntil!)} to keep your ${planName} subscription running.</p>`
+          : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing. Your access continues for now; update your card before ${formatAccessEndDate(deadlineUntil!)} to keep your ${planName} subscription running.</p>`
+        : stillCovered
+        ? hardDecline
+          ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} card was rejected by your bank, so automatic retries won't succeed. Your access continues for now; once it ends, briefs, alerts and your Pro panels stop. Adding a different payment method takes about two minutes and keeps everything running.</p>`
+          : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing. Your access continues for now; once it ends, briefs, alerts and your Pro panels stop. Updating your card takes about two minutes and keeps everything running.</p>`
+        : hardDecline
+        ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} card was rejected by your bank, so automatic retries won't succeed and briefs, alerts and your Pro panels are off. Adding a different payment method takes about two minutes and restores everything instantly.</p>`
+        : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing, so briefs, alerts and your Pro panels are off. Updating your card takes about two minutes and restores everything instantly.</p>`;
+      return {
+        subject,
+        html: dunningEmailShell(
+          headline,
+          bodyHtml + bounceNoteHtml,
+          ctaLabel,
           ctaUrl,
           "You're receiving this because a payment on your World Monitor subscription failed.",
         ),
@@ -1382,38 +1848,58 @@ export function buildDunningEmail(
     }
     case "dunning_day3":
     case "dunning_day10":
-    case "dunning_day18":
+    case "dunning_day14":
+    case "dunning_day18": {
+      const isSecondReminder = step === "dunning_day14" || step === "dunning_day18";
+      const subject = isSecondReminder
+        ? `Your ${planName} payment is still failing — ${stillCovered ? (hardDecline ? "add a new card to keep it" : "update your card to keep it") : (hardDecline ? "add a new card to restore it" : "update your card to restore it")}`
+        : stillCovered
+        ? `Reminder: ${hardDecline ? "add a new payment method" : "update your payment method"} to keep ${planName}`
+        : `Reminder: ${hardDecline ? "add a new payment method" : "update your payment method"} to restore ${planName}`;
+      const headline = hardDecline
+        ? "Still paused — a new payment method is required."
+        : isSecondReminder
+        ? "Still paused — the fix takes 2 minutes."
+        : "Still paused — 2 minutes to fix.";
+      const hardNote = hardDecline
+        ? " because the card was rejected by your bank (automatic retries won't succeed)"
+        : "";
+      const fixVerb = hardDecline ? "Adding a different payment method" : "Updating your card";
       return {
-        subject: step === "dunning_day18"
-          ? `Your ${planName} payment is still failing — ${stillCovered ? "update your card to keep it" : "update your card to restore it"}`
-          : stillCovered
-          ? `Reminder: update your payment method to keep ${planName}`
-          : `Reminder: update your payment method to restore ${planName}`,
+        subject,
         html: dunningEmailShell(
-          step === "dunning_day18" ? "Still paused — the fix takes 2 minutes." : "Still paused — 2 minutes to fix.",
+          headline,
           (stillCovered && paidCovered
-            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing. Once your paid period ends, briefs, alerts and your Pro panels stop. Updating your card takes about two minutes and restores everything instantly.</p>`
+            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing${hardNote}. Once your paid period ends, briefs, alerts and your Pro panels stop. ${fixVerb} takes about two minutes and restores everything instantly.</p>`
             : stillCovered
-            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing. Your access continues for now; once it ends, briefs, alerts and your Pro panels stop. Updating your card takes about two minutes and keeps everything running.</p>`
-            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing, so briefs, alerts and your Pro panels are off. Updating your card takes about two minutes and restores everything instantly.</p>`) + bounceNoteHtml,
-          "Update payment method",
+            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing${hardNote}. Your access continues for now; once it ends, briefs, alerts and your Pro panels stop. ${fixVerb} takes about two minutes and keeps everything running.</p>`
+            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing${hardNote}, so briefs, alerts and your Pro panels are off. ${fixVerb} takes about two minutes and restores everything instantly.</p>`) + bounceNoteHtml,
+          ctaLabel,
           ctaUrl,
           "You're receiving this because a payment on your World Monitor subscription failed.",
         ),
       };
+    }
     case "dunning_day7":
+    case "dunning_day21":
     case "dunning_day25": {
-      const pausedFor = step === "dunning_day25" ? "for over three weeks" : "for a week";
+      const pausedFor =
+        step === "dunning_day25" ? "for over three weeks"
+        : step === "dunning_day21" ? "for three weeks"
+        : "for a week";
+      const hardSuffix = hardDecline
+        ? " Because your bank permanently declined the card on file, automatic retries won't recover it — add a different payment method"
+        : " Update your payment method";
       return {
         subject: `Final notice: your World Monitor ${planName} subscription is paused`,
         html: dunningEmailShell(
           "Last reminder from us.",
           (stillCovered && paidCovered
-            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Update your payment method to keep your briefs, alerts and dashboards; otherwise access ends with your paid period.</p>`
+            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment.${hardSuffix} to keep your briefs, alerts and dashboards; otherwise access ends with your paid period.</p>`
             : stillCovered
-            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Your access continues for now; update your payment method to keep your briefs, alerts and dashboards after it ends.</p>`
-            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Update your payment method to restore your briefs, alerts and dashboards.</p>`) + bounceNoteHtml,
-          "Update payment method",
+            ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Your access continues for now;${hardDecline ? " because your bank permanently declined the card on file, automatic retries won't recover it — add a different payment method" : " update your payment method"} to keep your briefs, alerts and dashboards after it ends.</p>`
+            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment.${hardSuffix} to restore your briefs, alerts and dashboards.</p>`) + bounceNoteHtml,
+          ctaLabel,
           ctaUrl,
           "This is the final payment reminder for this billing episode — we won't email about it again.",
         ),
@@ -1549,6 +2035,8 @@ type DunningContext = {
   loginEmailSuppressionReason: "bounce" | "complaint" | "manual" | "unsubscribe" | null;
   hasLiveSub: boolean;
   entitlementCoveredUntil: number;
+  failureCode: string | null;
+  isHardDecline: boolean;
 };
 
 type DunningSkipReason =
@@ -1639,7 +2127,13 @@ function evaluateDunningEligibility(
   if (sub.currentPeriodEnd <= now && sub.hasLiveSub) {
     return { ok: false, reason: "resubscribed" };
   }
-  if (sub.currentPeriodEnd <= now && now - episodeAt > DUNNING_ENDED_PERIOD_MAX_AGE_MS) {
+  // Keep the retired 28-day cutoff for queued `dunning_day25` sends so
+  // in-flight pre-deploy jobs are not dropped as too_old by the 24-day window.
+  const endedPeriodMaxAgeMs =
+    step === "dunning_day25"
+      ? DUNNING_DAY25_AGE_MS + 3 * DAY_MS
+      : DUNNING_ENDED_PERIOD_MAX_AGE_MS;
+  if (sub.currentPeriodEnd <= now && now - episodeAt > endedPeriodMaxAgeMs) {
     return { ok: false, reason: "too_old" };
   }
   return { ok: true };
@@ -1660,10 +2154,11 @@ export const sendDunningEmail = internalAction({
     }
 
     const isWinback = args.step === "winback_day30";
+    const isDunningStep = args.step.startsWith("dunning_");
     const purpose: EmailPurpose = isWinback ? "marketing" : "transactional";
 
     const resolveSend = async (): Promise<
-      | { ok: true; sub: DunningContext; recipientEmail: string; bouncedBillingEmail?: string }
+      | { ok: true; sub: DunningContext; recipientEmail: string; checkVerifiedLoginCc: boolean; bouncedBillingEmail?: string }
       | { ok: false; reason: DunningSkipReason }
     > => {
       const sub = await ctx.runQuery(
@@ -1680,6 +2175,7 @@ export const sendDunningEmail = internalAction({
       if (!eligibility.ok) return eligibility;
 
       let recipientEmail = sub.email;
+      let checkVerifiedLoginCc = false;
       let bouncedBillingEmail: string | undefined;
 
       if (!recipientEmail) {
@@ -1708,6 +2204,14 @@ export const sendDunningEmail = internalAction({
         if (!canFallbackToLogin) return { ok: false, reason: "suppressed" };
         bouncedBillingEmail = recipientEmail;
         recipientEmail = sub.loginEmail!;
+      } else if (isDunningStep) {
+        // Buyers often enter a separate corporate/finance billing inbox at
+        // checkout that does not bounce, or later change their Clerk primary
+        // email before `users.normalizedEmail` refreshes. Always check the
+        // live verified primary email in Clerk for dunning steps so a stale
+        // `users` mirror never suppresses the CC, while failing closed if
+        // Clerk is unavailable or the primary is unverified.
+        checkVerifiedLoginCc = true;
       }
 
       const alreadySent = await ctx.runQuery(
@@ -1715,7 +2219,7 @@ export const sendDunningEmail = internalAction({
         args,
       );
       if (alreadySent) return { ok: false, reason: "already_sent" };
-      return { ok: true, sub, recipientEmail, bouncedBillingEmail };
+      return { ok: true, sub, recipientEmail, checkVerifiedLoginCc, bouncedBillingEmail };
     };
 
     const first = await resolveSend();
@@ -1774,13 +2278,37 @@ export const sendDunningEmail = internalAction({
       fresh.sub.accessEndsAt,
       unsubscribeUrl,
       fresh.bouncedBillingEmail,
+      fresh.sub.isHardDecline,
     );
-    const sent = await sendEmail(ctx, apiKey, fresh.recipientEmail, subject, html, {
+    let ccEmails: string[] = [];
+    if (fresh.checkVerifiedLoginCc) {
+      try {
+        const verifiedLogin = (
+          await lookupVerifiedAccountEmail(fresh.sub.userId, { allowMissingUser: true })
+        )?.trim();
+        if (
+          verifiedLogin &&
+          verifiedLogin.includes("@") &&
+          verifiedLogin.toLowerCase() !== fresh.recipientEmail.toLowerCase()
+        ) {
+          ccEmails = [verifiedLogin];
+        }
+      } catch (err) {
+        // Fail closed on CC: never send a portal link to an unverified address,
+        // and never let a Clerk lookup blip drop primary billing dunning.
+        console.log(
+          `[dunning] verified login lookup unavailable for ${args.dodoSubscriptionId} (${err instanceof Error ? err.message : String(err)}) — sending to billing email only`,
+        );
+      }
+    }
+
+    const sendResult = await sendEmailWithDetails(ctx, apiKey, fresh.recipientEmail, subject, html, {
       replyTo: ADMIN_EMAIL,
       purpose,
+      ...(ccEmails.length > 0 ? { cc: ccEmails } : {}),
       ...(isWinback ? { from: MARKETING_FROM, headers: listUnsubscribeHeaders(unsubscribeUrl) } : {}),
     });
-    if (!sent) {
+    if (!sendResult.sent) {
       // resolveSend already checked suppression; this only fires when a
       // suppression landed in the narrow window after the re-read.
       logDunningSkip({ ...args, reason: "suppressed" });
@@ -1801,7 +2329,9 @@ export const sendDunningEmail = internalAction({
     console.log(
       fresh.bouncedBillingEmail
         ? `[dunning] sent ${args.step} for ${args.dodoSubscriptionId} (login-email fallback after billing bounce)`
-        : `[dunning] sent ${args.step} for ${args.dodoSubscriptionId}`,
+        : sendResult.cc.length > 0
+          ? `[dunning] sent ${args.step} for ${args.dodoSubscriptionId} (cc verified login email on billing/login mismatch)`
+          : `[dunning] sent ${args.step} for ${args.dodoSubscriptionId}`,
     );
     return { sent: true as const };
   },
@@ -1833,29 +2363,40 @@ export const runDunningScan = internalMutation({
       // Day-0 is first enqueued by the on_hold webhook, but a send that throws
       // (Resend error, exhausted slot OCC, RESEND_API_KEY missing at webhook
       // time) leaves no ledger row and is never auto-retried. Retry it here
-      // until day-10 takes over; the ledger pre-check below skips a day-0
+      // until day-6 takes over; the ledger pre-check below skips a day-0
       // that already went out.
       const step: DunningStep | null =
-        age >= DUNNING_DAY25_AGE_MS ? "dunning_day25"
-        : age >= DUNNING_DAY18_AGE_MS ? "dunning_day18"
-        : age >= DUNNING_DAY10_AGE_MS ? "dunning_day10"
+        age >= DUNNING_DAY21_AGE_MS ? "dunning_day21"
+        : age >= DUNNING_DAY14_AGE_MS ? "dunning_day14"
+        : age >= DUNNING_DAY6_AGE_MS ? "dunning_day6"
         : age >= DUNNING_DAY0_RETRY_MIN_AGE_MS ? "dunning_day0"
         : null;
       if (!step) continue;
-      // An episode already sent the retired day-7 "final notice" was promised
-      // no more email about it; it stays on the old schedule's end. This
-      // includes a day-0 retry: a day-0 that failed before day 7 was sent
-      // must not follow the final notice.
-      const toldFinal = await ctx.db
-        .query("dunningEmails")
-        .withIndex("by_sub_step_episode", (q) =>
-          q
-            .eq("dodoSubscriptionId", sub.dodoSubscriptionId)
-            .eq("step", "dunning_day7")
-            .eq("episodeAt", episodeAt),
-        )
-        .first();
-      if (toldFinal) continue;
+      const hasStepSent = (priorStep: DunningStep) =>
+        ctx.db
+          .query("dunningEmails")
+          .withIndex("by_sub_step_episode", (q) =>
+            q
+              .eq("dodoSubscriptionId", sub.dodoSubscriptionId)
+              .eq("step", priorStep)
+              .eq("episodeAt", episodeAt),
+          )
+          .first();
+      // An episode already sent a retired "final notice" (day-7 or day-25) was
+      // promised no more email about it; it stays on the old schedule's end.
+      // This includes a day-0 retry: a day-0 that failed before the final
+      // notice must not follow it.
+      if ((await hasStepSent("dunning_day7")) || (await hasStepSent("dunning_day25"))) continue;
+      // In-flight rollout guard: an episode that already received a later
+      // reminder under the retired day-10/day-18 schedule waits for the next
+      // forward step instead of receiving an earlier-named catch-up email right
+      // after (e.g. day-6 on day 11 after day-10, or day-14 on day 19 after day-18).
+      if (step === "dunning_day6" && ((await hasStepSent("dunning_day10")) || (await hasStepSent("dunning_day18")))) {
+        continue;
+      }
+      if (step === "dunning_day14" && (await hasStepSent("dunning_day18"))) {
+        continue;
+      }
       due.push({ dodoSubscriptionId: sub.dodoSubscriptionId, step, episodeAt });
     }
 

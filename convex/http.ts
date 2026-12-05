@@ -1,7 +1,7 @@
 import { anyApi, httpRouter } from "convex/server";
 import type { Infer } from "convex/values";
 import { httpAction, type ActionCtx } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { lookupVerifiedAccountEmail, requireVerifiedAccountEmail } from "./lib/notificationEmail";
 import { isDeliveryError } from "./lib/notificationDelivery";
 import { redactChannelForSettings } from "./notificationChannels";
@@ -869,6 +869,60 @@ http.route({
       }
       throw err;
     }
+  }),
+});
+
+http.route({
+  path: "/api/users/ensure-record",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const headers = corsHeaders(request.headers.get("Origin"));
+    headers.set("Content-Type", "application/json");
+    headers.set("Cache-Control", "private, no-store");
+
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return new Response(JSON.stringify({ error: "UNAUTHENTICATED" }), {
+        status: 401,
+        headers,
+      });
+    }
+
+    const body = await parseJsonObjectBody<{
+      localeTag?: unknown;
+      localePrimary?: unknown;
+      timezone?: unknown;
+      signupRef?: unknown;
+    }>(request);
+    if (!body) {
+      return new Response(JSON.stringify({ error: "INVALID_JSON" }), {
+        status: 400,
+        headers,
+      });
+    }
+
+    if (typeof body.localeTag !== "string" || typeof body.localePrimary !== "string") {
+      return new Response(JSON.stringify({ error: "MISSING_FIELDS" }), {
+        status: 400,
+        headers,
+      });
+    }
+
+    const result = await ctx.runMutation(api.users.ensureRecord, {
+      localeTag: body.localeTag,
+      localePrimary: body.localePrimary,
+      ...(typeof body.timezone === "string" ? { timezone: body.timezone } : {}),
+      ...(typeof body.signupRef === "string" ? { signupRef: body.signupRef } : {}),
+    });
+
+    const status = result.ok
+      ? 200
+      : result.reason === "unauthenticated"
+        ? 401
+        : result.reason === "invalid-input"
+          ? 400
+          : 200;
+    return new Response(JSON.stringify(result), { status, headers });
   }),
 });
 
@@ -2589,6 +2643,11 @@ function isNotSwitchableResult(result: unknown): result is { kind: "not_switchab
     && typeof (result as { reason?: unknown }).reason === "string";
 }
 
+function isInProgressResult(result: unknown): result is { kind: "in_progress" } {
+  return typeof result === "object" && result !== null
+    && (result as { kind?: unknown }).kind === "in_progress";
+}
+
 async function planChangeRelayResponse(label: string, run: () => Promise<unknown>): Promise<Response> {
   try {
     const result = await run();
@@ -2596,6 +2655,9 @@ async function planChangeRelayResponse(label: string, run: () => Promise<unknown
     // the action returned it as a value.
     if (isNotSwitchableResult(result)) {
       return Response.json({ error: result.reason }, { status: 409 });
+    }
+    if (isInProgressResult(result)) {
+      return Response.json({ error: "UPGRADE_IN_PROGRESS" }, { status: 409 });
     }
     return Response.json(result, { status: 200 });
   } catch (err) {

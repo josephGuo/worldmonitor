@@ -869,6 +869,9 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/seo-aeo-fanout-audit.mjs"
+        },
+        {
           "path": "server/_shared/llm-anthropic.ts"
         }
       ]
@@ -964,6 +967,9 @@
         },
         {
           "path": "api/user/passkey-offer.ts"
+        },
+        {
+          "path": "scripts/backfill-clerk-users.mjs"
         },
         {
           "path": "server/auth-session.ts"
@@ -23031,6 +23037,9 @@
           "path": "api/story.js"
         },
         {
+          "path": "scripts/backfill-clerk-users.mjs"
+        },
+        {
           "path": "scripts/build-accuracy-page.mjs"
         },
         {
@@ -23134,6 +23143,9 @@
         },
         {
           "path": "scripts/seed-no2-activity.mjs"
+        },
+        {
+          "path": "scripts/seo-aeo-fanout-audit.mjs"
         },
         {
           "path": "scripts/seo-indexnow-submit.mjs"

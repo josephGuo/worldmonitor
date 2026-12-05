@@ -30,7 +30,13 @@ import { DEV_USER_ID, isDev } from "../lib/auth";
 import { isChargedEventType, recordUnattributedEvent } from "./unattributedPayments";
 import { normalizeCheckoutAttributionSource } from "../../shared/mcp-attribution";
 import { acquisitionFromCheckoutMetadata } from "../../shared/acquisition-source";
+import { extractCorporateEmailDomain } from "../../shared/free-email-domains";
 import type { ConversionContext } from "./subscriptionEmails";
+
+// Short delay on the webhook-triggered day-0 dunning send so a sibling
+// `payment.failed` webhook arriving right after `subscription.on_hold` lands in
+// `paymentEvents` before `getDunningContext` reads the decline code.
+export const DUNNING_DAY0_WEBHOOK_DELAY_MS = 15_000;
 
 export function isBusinessPlan(planKey: string): boolean {
   return PRODUCT_CATALOG[planKey]?.tierGroup === "api_business";
@@ -93,6 +99,8 @@ interface DodoPaymentData {
   // requires_customer_action | …). On `payment.processing` this is where the
   // 3DS/SCA-pending state is surfaced. See derivePaymentEventStatus.
   status?: string;
+  // Decline code on `payment.failed` (e.g. INSUFFICIENT_FUNDS, INVALID_ACCOUNT).
+  error_code?: string | null;
 }
 
 /**
@@ -1797,6 +1805,7 @@ export async function handleSubscriptionActive(
       accessEndsAt: undefined,
       cancelScheduledAt,
     });
+    await clearSettledPlanChangeClaim(ctx, existing.planKey, planKey, existing.dodoSubscriptionId);
     await notifyPlanUpgrade(ctx, existing, planKey, data, eventTimestamp);
   } else {
     await ctx.db.insert("subscriptions", {
@@ -2008,6 +2017,40 @@ export async function handleSubscriptionActive(
           .withIndex("by_userId", (q) => q.eq("userId", referrerUserId))
           .first()
       : null;
+
+    // Snapshot whether this user already held an active paid-through
+    // subscription on any of their corporate domains BEFORE a later checkout
+    // can land while the email action is queued. Keeps rapid back-to-back
+    // checkouts by a new corporate user from suppressing the first expansion
+    // alert while still suppressing their repeat purchase.
+    const candidateCorpDomains = new Set<string>();
+    for (const addr of [recipientEmail, checkoutEmailDiffers ? email.trim() : undefined]) {
+      const domain = extractCorporateEmailDomain(addr);
+      if (domain) candidateCorpDomains.add(domain);
+    }
+    const priorCorporateDomains: string[] = [];
+    if (candidateCorpDomains.size > 0) {
+      const ownSubs = await ctx.db
+        .query("subscriptions")
+        .withIndex("by_userId", (q) => q.eq("userId", userId))
+        .collect();
+      const loginDomain = extractCorporateEmailDomain(userRow?.normalizedEmail ?? userRow?.email);
+      const matched = new Set<string>();
+      for (const sub of ownSubs) {
+        if (sub.dodoSubscriptionId === data.subscription_id) continue;
+        if (sub.status !== "active" || sub.currentPeriodEnd <= eventTimestamp) continue;
+        if (loginDomain && candidateCorpDomains.has(loginDomain)) {
+          matched.add(loginDomain);
+        }
+        const priorBilling = await resolveBillingRecipient(ctx, sub);
+        const priorBillingDomain = extractCorporateEmailDomain(priorBilling);
+        if (priorBillingDomain && candidateCorpDomains.has(priorBillingDomain)) {
+          matched.add(priorBillingDomain);
+        }
+      }
+      priorCorporateDomains.push(...matched);
+    }
+
     await ctx.scheduler.runAfter(
       0,
       internal.payments.subscriptionEmails.sendSubscriptionEmails,
@@ -2027,6 +2070,7 @@ export async function handleSubscriptionActive(
         // triggers the sign-in line in the welcome, a pointer email to the
         // checkout inbox, and the Billing Email row in the admin alert.
         checkoutEmail: checkoutEmailDiffers ? email.trim() : undefined,
+        priorCorporateDomains,
         conversion: buildConversionContext({
           metadata: data.metadata,
           billingCountry: data.billing?.country,
@@ -2237,12 +2281,15 @@ export async function handleSubscriptionOnHold(
   }
 
   // Day-0 dunning email (#4932), same non-blocking scheduler pattern as the
-  // welcome email. The action re-validates state (still on_hold, same
-  // episode, not suppressed, not already sent) before sending, so scheduling
-  // here is safe even if a recovery webhook lands in between.
+  // welcome email. A short delay lets a sibling `payment.failed` webhook that
+  // arrives just after `subscription.on_hold` land in `paymentEvents` first so
+  // day-0 can distinguish hard declines from retryable ones. The action
+  // re-validates live state (still on_hold, same episode, not suppressed, not
+  // already sent) before sending, so scheduling here is safe even if a
+  // recovery webhook lands in between.
   if (enteringHold && process.env.RESEND_API_KEY) {
     await ctx.scheduler.runAfter(
-      0,
+      DUNNING_DAY0_WEBHOOK_DELAY_MS,
       internal.payments.subscriptionEmails.sendDunningEmail,
       {
         dodoSubscriptionId: data.subscription_id,
@@ -2504,6 +2551,27 @@ async function notifyPlanUpgrade(
 }
 
 /**
+ * Clears the short-lived upgrade claim once a webhook moves the subscription
+ * row to a new plan. Same-plan replays leave any live claim untouched so a
+ * duplicate delivery cannot clear a subsequent switch's claim.
+ */
+async function clearSettledPlanChangeClaim(
+  ctx: MutationCtx,
+  previousPlanKey: string,
+  newPlanKey: string,
+  dodoSubscriptionId: string,
+): Promise<void> {
+  if (previousPlanKey === newPlanKey) return;
+  const upgradeClaim = await ctx.db
+    .query("proBusinessUpgradeClaims")
+    .withIndex("by_dodoSubscriptionId", (q) => q.eq("dodoSubscriptionId", dodoSubscriptionId))
+    .first();
+  if (upgradeClaim) {
+    await ctx.db.delete(upgradeClaim._id);
+  }
+}
+
+/**
  * Handles `subscription.plan_changed` -- upgrade or downgrade.
  *
  * Updates subscription plan and recomputes entitlements with new features.
@@ -2549,6 +2617,7 @@ export async function handleSubscriptionPlanChanged(
     rawPayload: data,
     updatedAt: eventTimestamp,
   });
+  await clearSettledPlanChangeClaim(ctx, existing.planKey, newPlanKey, existing.dodoSubscriptionId);
   await notifyPlanUpgrade(ctx, existing, newPlanKey, data, eventTimestamp);
 
   // Business Pro grants are tied to the owner's dodoSubscriptionId staying on
