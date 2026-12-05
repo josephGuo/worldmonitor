@@ -1901,9 +1901,18 @@ http.route({
       ),
     ]);
     const tier = ent?.features?.tier ?? 0;
+    const webhookSubscriptionsMax =
+      ent?.features?.planLimits?.webhookSubscriptionsMax ?? 0;
+    const webhookDeliveriesPerDay =
+      ent?.features?.planLimits?.webhookDeliveriesPerDay !== undefined
+        ? ent.features.planLimits.webhookDeliveriesPerDay
+        : 0;
     return new Response(
       JSON.stringify({
         tier,
+        planKey: ent?.planKey ?? "free",
+        webhookSubscriptionsMax,
+        webhookDeliveriesPerDay,
         digestTrialStartedAt: trial?.startedAt ?? null,
         digestTrialEndsAt: trial?.endsAt ?? null,
       }),
@@ -2569,6 +2578,8 @@ const PRO_BUSINESS_UPGRADE_REFUSALS = new Set([
   "CHARGE_CHANGED",
   // Pro → API Starter: the account already has an API plan.
   "ALREADY_API_PLAN",
+  // Dodo accepted the change, then declined the charge; the old plan stays.
+  "PLAN_CHANGE_PAYMENT_FAILED",
 ]);
 
 /** Runs one plan change and maps its typed refusals for the edge route. */

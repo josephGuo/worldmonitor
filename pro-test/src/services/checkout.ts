@@ -33,6 +33,7 @@ import {
 import {
   AUTH_UNAVAILABLE_EVENT,
   CHECKOUT_UNAVAILABLE_EVENT,
+  AUTH_BLOCKED_HINT,
   classifyAuthUnavailableThrown,
   classifyCheckoutUnavailableHttpStatus,
   classifyCheckoutUnavailableThrown,
@@ -111,6 +112,7 @@ import {
 } from './checkout-rate-limit';
 import { DASHBOARD_CHECKOUT_RETURN_URL } from '../routes';
 import fallbackTiers from '../generated/tiers.json';
+import passProducts from '../generated/pass-products.json';
 import {
   getContentAttributionForAnalytics,
   withContentAttribution,
@@ -259,9 +261,12 @@ export function trackContentHandoff(): void {
  * allowlist is exactly the purchasable set for this build.
  */
 const KNOWN_PRODUCT_IDS: ReadonlySet<string> = new Set(
-  (fallbackTiers as Array<{ monthlyProductId?: string; annualProductId?: string }>)
-    .flatMap((tier) => [tier.monthlyProductId, tier.annualProductId])
-    .filter((id): id is string => typeof id === 'string' && id.length > 0),
+  [
+    ...(fallbackTiers as Array<{ monthlyProductId?: string; annualProductId?: string }>)
+      .flatMap((tier) => [tier.monthlyProductId, tier.annualProductId]),
+    // The WeChat Pay pass button (pricing-wechat-pass.ts) sells these.
+    ...passProducts.passes.map((pass) => pass.dodoProductId),
+  ].filter((id): id is string => typeof id === 'string' && id.length > 0),
 );
 
 function bucketProductIdForAnalytics(productId: string): string {
@@ -426,7 +431,7 @@ async function startCheckoutInner(
         fingerprint: ['pro-auth-failed', 'pro-marketing', 'load-clerk', errorNameForFingerprint(err)],
       });
     }
-    showCheckoutErrorToast('Sign-in could not load. Please try again.');
+    showCheckoutErrorToast(`Sign-in could not load. ${AUTH_BLOCKED_HINT}`);
     return false;
   }
 

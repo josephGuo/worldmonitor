@@ -478,6 +478,7 @@ const REQUIRED_CI_SMOKE_SPECS = [
   'e2e/dashboard-lcp-attribution.spec.ts',
   'e2e/keyword-spike-flow.spec.ts',
   'e2e/breaking-news-banner-provenance.spec.ts',
+  'e2e/breaking-news-physical-badge.spec.ts',
   'e2e/dompurify-regression.spec.ts',
   'e2e/a11y-axe-scan.spec.ts',
   'e2e/map-overlay-marker-budget.spec.ts',
@@ -563,6 +564,7 @@ const REQUIRED_CI_SMOKE_SPECS = [
   'e2e/oref-subscription-lifecycle.spec.ts',
   'e2e/rag-vector-store.spec.ts',
   'e2e/reservoir-levels.spec.ts',
+  'e2e/verify-physical.spec.ts',
   'e2e/zoom-hidden-marker-hits.spec.ts',
 ] as const;
 

@@ -35,6 +35,7 @@ import {
 } from '../../shared/clerk-sign-up-escape';
 import type { SignUpEscapeFunnel } from '../../shared/sign-up-escape-funnel';
 import {
+  AUTH_BLOCKED_HINT,
   AUTH_UNAVAILABLE_DOM_EVENT,
   classifyAuthUnavailableThrown,
   isAuthUnavailableAction,
@@ -70,6 +71,8 @@ export function isClerkAuthEnabled(): boolean {
 }
 
 let clerkInstance: ClerkInstance | null = null;
+/** Last non-PII error summary from a failed initClerk() attempt, cleared on success. */
+let lastHydrationError: { name: string; message: string } | null = null;
 /** True once Frontend API calls go through the desktop Rust relay (#9396). */
 let desktopRelayActive = false;
 const PRODUCTION_CLERK_FAPI_HOST = 'clerk.worldmonitor.app';
@@ -403,12 +406,14 @@ export async function initClerk(): Promise<void> {
         ...clerkRuntimeLoadOptions(desktopRelay),
       } as Parameters<typeof clerk.load>[0]);
       clerkInstance = clerk;
+      lastHydrationError = null;
       installClerkVirtualLinkGuard(window);
       installSignUpEscapeToSignIn(clerk);
       installSignInEscapeToSignUp(clerk);
       attachPendingSubscribers();
     } catch (e) {
       loadPromise = null; // allow retry on next call
+      lastHydrationError = summarizeClerkHydrationError(e);
       // Flip auth isPending → false for queued subscribers even though
       // clerkInstance stays null. Without this, surfaces that defer while
       // auth is pending (Pro banner #5728, AuthHeaderWidget skeletons)
@@ -570,7 +575,7 @@ export interface ClerkSurfaceFailureEffects {
 
 const defaultSurfaceFailureEffects: ClerkSurfaceFailureEffects = {
   notify: (message) => {
-    if (typeof document !== 'undefined') showToast(message, 6000);
+    if (typeof document !== 'undefined') showToast(message, 10_000);
   },
   capture: captureClerkSurfaceFailure,
   log: (message, err) => console.error(message, err),
@@ -590,7 +595,7 @@ export function reportClerkSurfaceFailure(
   effects.log(`[clerk] ${action} failed (${reason}):`, err);
   effects.capture(action, err, reason);
   const what = action === 'open-sign-in' ? 'Sign in' : 'Create account';
-  effects.notify(`${what} could not open. Check your connection and try again.`);
+  effects.notify(`${what} could not open. ${AUTH_BLOCKED_HINT}`);
 }
 
 function scheduleNextFrame(cb: () => void): void {
@@ -727,6 +732,25 @@ async function startDesktopBrowserSignIn(openInApp: () => void): Promise<void> {
 /** Open the Clerk sign-in modal. */
 export function openSignIn(): void {
   openClerkSurface('open-sign-in');
+}
+
+function summarizeClerkHydrationError(err: unknown): { name: string; message: string } {
+  const sanitize = (raw: string): string => raw.replace(/\?[^\s'"`)]+/g, '').slice(0, 160);
+  if (err instanceof Error) {
+    return {
+      name: (err.name || 'Error').slice(0, 64),
+      message: sanitize(err.message || ''),
+    };
+  }
+  return {
+    name: 'ThrownValue',
+    message: sanitize(String(err)),
+  };
+}
+
+/** Last non-PII Clerk initialization failure, or null if not failed / since recovered. */
+export function getClerkHydrationError(): { name: string; message: string } | null {
+  return lastHydrationError ? { ...lastHydrationError } : null;
 }
 
 export function isClerkReady(): boolean {
