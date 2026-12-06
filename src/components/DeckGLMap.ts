@@ -67,7 +67,7 @@ import type { Earthquake } from '@/services/earthquakes';
 import type { ClimateAnomaly } from '@/services/climate';
 import type { RadiationObservation } from '@/services/radiation';
 import { ArcLayer } from '@deck.gl/layers';
-import type { WeatherAlert } from '@/services/weather';
+import { groupWeatherAlertsByPoint, type WeatherAlert } from '@/services/weather';
 import type { CanadaRoadRecord } from '@/services/canada-roads';
 import { isReportableCanadaRoad } from '@/services/canada-road-report';
 import type { CanadaAlert } from '@/services/canada-alerts';
@@ -102,7 +102,7 @@ import { isInputPending, scheduleYield } from '@/utils/after-paint';
 import { showLayerWarning } from '@/utils/layer-warning';
 import { ukmtoIncidentLabel, type UkmtoMapIncident } from '../../shared/ukmto-incidents';
 import { localizeMapLabels } from '@/utils/map-locale';
-import { improveBasemapLabels } from '@/config/basemap-labels';
+import { findFirstPlaceLabelLayerId, improveBasemapLabels } from '@/config/basemap-labels';
 import {
   createCountryHoverQueryController,
   resolveCountryForPointerInteraction,
@@ -156,7 +156,7 @@ import { getAuthState, subscribeAuthState } from '@/services/auth-state';
 import { onEntitlementChange } from '@/services/entitlements';
 import { hasPremiumAccess } from '@/services/panel-gating';
 import { trackGateHit } from '@/services/analytics';
-import { MapPopup, type PopupType } from './MapPopup';
+import { MapPopup, weatherPopupContent, type PopupType } from './MapPopup';
 import { fireDetectionPopupData } from './map-popup-fire';
 import { renderMilitaryVesselTooltipHtml } from './deckgl-tooltip-renderers';
 import type { GetChokepointStatusResponse } from '@/services/supply-chain';
@@ -1021,6 +1021,7 @@ export class DeckGLMap {
   private radarIdlePending = false;
   private readonly startupTime = Date.now();
   private basemapSwitchSeq = 0;
+  private cachedPlaceLabelBeforeId: string | undefined;
   private lastCableHighlightSignature = '';
   private lastCableHealthSignature = '';
   private lastPipelineHighlightSignature = '';
@@ -2394,9 +2395,11 @@ export class DeckGLMap {
       layers.push(this.createGpsJammingLayer());
     }
 
+    const placeLabelBeforeId = this.getPlaceLabelBeforeId();
+
     // Strategic ports layer (shown with AIS)
     if (mapLayers.ais) {
-      layers.push(this.createPortsLayer());
+      layers.push(this.createPortsLayer(placeLabelBeforeId));
     }
 
     // Cable advisories layer (shown with cables)
@@ -2472,7 +2475,7 @@ export class DeckGLMap {
 
     // Strategic waterways layer
     if (mapLayers.waterways) {
-      layers.push(this.createWaterwaysLayer());
+      layers.push(this.createWaterwaysLayer(placeLabelBeforeId));
     }
 
     // Economic centers layer — hidden at low zoom
@@ -2507,7 +2510,7 @@ export class DeckGLMap {
       layers.push(this.createProcessingPlantsLayer());
     }
     if (mapLayers.commodityPorts) {
-      layers.push(this.createCommodityPortsLayer());
+      layers.push(this.createCommodityPortsLayer(placeLabelBeforeId));
     }
 
     // APT Groups layer — loaded lazily when cyberThreats layer is enabled
@@ -2545,9 +2548,9 @@ export class DeckGLMap {
 
     // Trade routes layer
     if (mapLayers.tradeRoutes) {
-      layers.push(this.createTradeRoutesLayer());
-      layers.push(this.createTradeRouteTripsLayer());
-      layers.push(this.createTradeChokepointsLayer());
+      layers.push(this.createTradeRoutesLayer(placeLabelBeforeId));
+      layers.push(this.createTradeRouteTripsLayer(placeLabelBeforeId));
+      layers.push(this.createTradeChokepointsLayer(placeLabelBeforeId));
       const hlLane = this.createHighlightedLaneLayer();
       if (hlLane) layers.push(hlLane);
       const hlMarkers = this.createHighlightedChokepointMarkers();
@@ -2713,8 +2716,10 @@ export class DeckGLMap {
     // status colour stays visible at every zoom and marker size.
     const gap = Math.round(size / 2) + 2;
     const triggers = base.props.updateTriggers ?? {};
+    const beforeId = (base.props as { beforeId?: string }).beforeId;
     return new IconLayer({
       id: `${base.id}-category-glyph`,
+      ...(beforeId ? { beforeId } : {}),
       data,
       getPosition: getPosition as (d: unknown) => [number, number],
       getIcon: () => category,
@@ -3534,9 +3539,20 @@ export class DeckGLMap {
     });
   }
 
-  private createPortsLayer(): ScatterplotLayer {
+  private getPlaceLabelBeforeId(): string | undefined {
+    const map = this.maplibreMap;
+    if (!map) return undefined;
+    if (this.cachedPlaceLabelBeforeId && map.getLayer(this.cachedPlaceLabelBeforeId)) {
+      return this.cachedPlaceLabelBeforeId;
+    }
+    this.cachedPlaceLabelBeforeId = findFirstPlaceLabelLayerId(map);
+    return this.cachedPlaceLabelBeforeId;
+  }
+
+  private createPortsLayer(beforeId?: string): ScatterplotLayer {
     return new ScatterplotLayer({
       id: 'ports-layer',
+      ...(beforeId ? { beforeId } : {}),
       data: PORTS,
       getPosition: (d) => [d.lon, d.lat],
       getRadius: 6000,
@@ -3972,19 +3988,19 @@ export class DeckGLMap {
     });
   }
 
-  private createWeatherLayer(alerts: WeatherAlert[]): ScatterplotLayer {
-    // Filter weather alerts that have centroid coordinates
-    const alertsWithCoords = alerts.filter(a => a.centroid && a.centroid.length === 2);
-
-    return new ScatterplotLayer({
+  private createWeatherLayer(alerts: WeatherAlert[]): ScatterplotLayer<WeatherAlert[]> {
+    // One marker per point, showing its most severe alert: stacked markers at a
+    // shared centroid left all but the top one unclickable (#11863). Each datum
+    // is the point's whole group, so a picked marker always carries its alerts.
+    return new ScatterplotLayer<WeatherAlert[]>({
       id: 'weather-layer',
-      data: alertsWithCoords,
-      getPosition: (d) => d.centroid as [number, number], // centroid is [lon, lat]
+      data: groupWeatherAlertsByPoint(alerts),
+      getPosition: ([lead]) => lead!.centroid as [number, number], // centroid is [lon, lat]
       getRadius: 25000,
-      getFillColor: (d) => {
-        if (d.severity === 'Extreme') return [255, 0, 0, 200] as [number, number, number, number];
-        if (d.severity === 'Severe') return [255, 100, 0, 180] as [number, number, number, number];
-        if (d.severity === 'Moderate') return [255, 170, 0, 160] as [number, number, number, number];
+      getFillColor: ([lead]) => {
+        if (lead!.severity === 'Extreme') return [255, 0, 0, 200] as [number, number, number, number];
+        if (lead!.severity === 'Severe') return [255, 100, 0, 180] as [number, number, number, number];
+        if (lead!.severity === 'Moderate') return [255, 170, 0, 160] as [number, number, number, number];
         return COLORS.weather;
       },
       radiusMinPixels: 8,
@@ -4487,9 +4503,10 @@ export class DeckGLMap {
     });
   }
 
-  private createWaterwaysLayer(): ScatterplotLayer {
+  private createWaterwaysLayer(beforeId?: string): ScatterplotLayer {
     return new ScatterplotLayer({
       id: 'waterways-layer',
+      ...(beforeId ? { beforeId } : {}),
       data: STRATEGIC_WATERWAYS,
       getPosition: (d) => [d.lon, d.lat],
       getRadius: 10000,
@@ -4668,9 +4685,10 @@ export class DeckGLMap {
     });
   }
 
-  private createCommodityPortsLayer(): ScatterplotLayer {
+  private createCommodityPortsLayer(beforeId?: string): ScatterplotLayer {
     return new ScatterplotLayer({
       id: 'commodity-ports-layer',
+      ...(beforeId ? { beforeId } : {}),
       data: COMMODITY_GEO_PORTS,
       getPosition: (d) => [d.lon, d.lat],
       getRadius: 12000,
@@ -5767,13 +5785,14 @@ export class DeckGLMap {
       case 'repair-ships-layer':
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name || t('components.deckgl.tooltip.repairShip'))}</strong><br/>${text(repairShipStatusLabel(obj.status))}</div>` };
       case 'weather-layer': {
-        const areaDesc = typeof obj.areaDesc === 'string' ? obj.areaDesc : '';
+        const lead = obj[0];
+        const areaDesc = typeof lead.areaDesc === 'string' ? lead.areaDesc : '';
         const area = areaDesc ? `<br/><small>${text(areaDesc.slice(0, 50))}${areaDesc.length > 50 ? '...' : ''}</small>` : '';
-        const issuedBy = typeof obj.issuedBy === 'string' && obj.issuedBy ? `<br/>${text(obj.issuedBy)}` : '';
-        const marine = [obj.wind, obj.seaState, obj.visibility].filter((value) => typeof value === 'string' && value).join(' · ');
+        const issuedBy = typeof lead.issuedBy === 'string' && lead.issuedBy ? `<br/>${text(lead.issuedBy)}` : '';
+        const marine = [lead.wind, lead.seaState, lead.visibility].filter((value) => typeof value === 'string' && value).join(' · ');
         const marineLine = marine ? `<br/><small>${text(marine)}</small>` : '';
-        const sourceLine = obj.sourceUrl ? `<br/><small>${text(String(obj.sourceUrl))}</small>` : '';
-        return { html: `<div class="deckgl-tooltip"><strong>${text(obj.event || t('components.deckgl.layers.weatherAlerts'))}</strong><br/>${text(popupSeverityLabel(obj.severity, { upper: false }))}${issuedBy}${area}${marineLine}${sourceLine}</div>` };
+        const sourceLine = lead.sourceUrl ? `<br/><small>${text(String(lead.sourceUrl))}</small>` : '';
+        return { html: `<div class="deckgl-tooltip"><strong>${text(lead.event || t('components.deckgl.layers.weatherAlerts'))}</strong><br/>${text(popupSeverityLabel(lead.severity, { upper: false }))}${issuedBy}${area}${marineLine}${sourceLine}</div>` };
       }
       case 'canada-roads-layer':
       case 'canada-roads-paths-layer': {
@@ -6182,13 +6201,16 @@ export class DeckGLMap {
       'fires-layer': 'fireDetection',
     };
 
-    const popupType = layerToPopupType[layerId];
+    let popupType = layerToPopupType[layerId];
     if (!popupType) return;
     // Only a satellite detection opens a fire popup, and only with Orbital Watch on (#10713).
     if (popupType === 'fireDetection' && !fireDetectionPopupData(info.object)) return;
 
     // For synthetic storm layers, unwrap the backing NaturalEvent
     let data = info.object?._event ?? info.object;
+    if (layerId === 'weather-layer') {
+      ({ type: popupType, data } = weatherPopupContent(info.object as WeatherAlert[]));
+    }
     if (layerId === 'conflict-zones-layer' && info.object.properties) {
       // Find the full conflict zone data from config
       const conflictId = info.object.properties.id;
@@ -7446,7 +7468,7 @@ export class DeckGLMap {
     };
   }
 
-  private createTradeRoutesLayer(): ArcLayer<TradeRouteSegment> {
+  private createTradeRoutesLayer(beforeId?: string): ArcLayer<TradeRouteSegment> {
     const { active, disrupted, highRisk, scenario } = this.tradeRoutePalette();
     const colorFor = (status: string): [number, number, number, number] =>
       status === 'disrupted' ? disrupted : status === 'high_risk' ? highRisk : active;
@@ -7485,6 +7507,7 @@ export class DeckGLMap {
 
     return new ArcLayer<TradeRouteSegment>({
       id: 'trade-routes-layer',
+      ...(beforeId ? { beforeId } : {}),
       data: this.tradeRouteSegments,
       getSourcePosition: (d) => d.sourcePosition,
       getTargetPosition: (d) => d.targetPosition,
@@ -7576,13 +7599,14 @@ export class DeckGLMap {
     this.tradeTrips = trips;
   }
 
-  private createTradeRouteTripsLayer(): ScatterplotLayer<TripData> | null {
+  private createTradeRouteTripsLayer(beforeId?: string): ScatterplotLayer<TripData> | null {
     if (this.prefersReducedTradeMotion()) return null;
 
     if (this.tradeTrips.length === 0) this.buildTradeTrips();
 
     return new ScatterplotLayer<TripData>({
       id: 'trade-route-trips-layer',
+      ...(beforeId ? { beforeId } : {}),
       data: this.tradeTrips,
       getPosition: (d: TripData) => positionAlongPath(
         d.path,
@@ -7636,7 +7660,7 @@ export class DeckGLMap {
     this.tradeAnimationFrameCount = 0;
   }
 
-  private createTradeChokepointsLayer(): ScatterplotLayer {
+  private createTradeChokepointsLayer(beforeId?: string): ScatterplotLayer {
     const routeWaypointIds = new Set<string>();
     for (const seg of this.tradeRouteSegments) {
       const waypoints = ROUTE_WAYPOINTS_MAP.get(seg.routeId);
@@ -7647,6 +7671,7 @@ export class DeckGLMap {
 
     return new ScatterplotLayer({
       id: 'trade-chokepoints-layer',
+      ...(beforeId ? { beforeId } : {}),
       data: chokepoints,
       getPosition: (d: { lon: number; lat: number }) => [d.lon, d.lat],
       getFillColor: isLight ? [200, 140, 20, 200] : [255, 180, 50, 180],
@@ -9505,6 +9530,7 @@ export class DeckGLMap {
     if (this.maplibreMap !== map || seq !== this.basemapSwitchSeq) return;
     if (this.countryPulseRaf) { cancelAnimationFrame(this.countryPulseRaf); this.countryPulseRaf = null; }
     this.countryGeoJsonLoaded = false;
+    this.cachedPlaceLabelBeforeId = undefined;
     map.setStyle(style, { diff: false });
     map.once('style.load', () => {
       localizeMapLabels(this.maplibreMap);
@@ -9569,6 +9595,7 @@ export class DeckGLMap {
     console.warn(`[DeckGLMap] Basemap tiles failed, falling back to OpenFreeMap: ${fallback}`);
     if (this.countryPulseRaf) { cancelAnimationFrame(this.countryPulseRaf); this.countryPulseRaf = null; }
     this.countryGeoJsonLoaded = false;
+    this.cachedPlaceLabelBeforeId = undefined;
     this.maplibreMap.setStyle(fallback, { diff: false });
     this.maplibreMap.once('style.load', () => {
       localizeMapLabels(this.maplibreMap);
