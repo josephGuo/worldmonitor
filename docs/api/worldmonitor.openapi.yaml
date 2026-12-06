@@ -9133,7 +9133,7 @@ paths:
                                       "baselineTs": "1717200000000"
                                       "debtToGdp": 1.5
                                       "debtUsd": 1.5
-                                      "gdpUsd": 1.5
+                                      "fiscalBalance": "FISCAL_BALANCE_STATUS_DEFICIT"
                                 "seededAt": "2026-01-15T12:00:00Z"
                                 "unavailable": false
                             schema:
@@ -14891,7 +14891,7 @@ paths:
                   in: query
                   description: |-
                     Registered bootstrap keys, for example insights. Repeat the parameter for
-                     several fast/slow keys. Omit when using tier.
+                     several fast, slow, or slow-sized on-demand keys. Omit when using tier.
                   required: false
                   style: form
                   explode: true
@@ -48358,10 +48358,22 @@ components:
                 baselineTs:
                     type: string
                     format: int64
-                    description: UTC ms timestamp anchoring the debt_usd figure (2024-01-01T00:00:00Z).
+                    description: |-
+                        UTC ms timestamp anchoring the debt_usd figure: the end of the IMF
+                         reporting period, or the US Treasury record date.
                 source:
                     type: string
                     description: Human-readable source string.
+                fiscalBalance:
+                    type: string
+                    enum:
+                        - FISCAL_BALANCE_STATUS_UNSPECIFIED
+                        - FISCAL_BALANCE_STATUS_DEFICIT
+                        - FISCAL_BALANCE_STATUS_SURPLUS
+                        - FISCAL_BALANCE_STATUS_NO_DATA
+                    description: |-
+                        FiscalBalanceStatus is the sign of the IMF general government net
+                         lending/borrowing figure the clock accrues on.
             description: NationalDebtEntry holds debt data for a single country.
         worldmonitor_economic_v1_ListFuelPricesRequest:
             type: object
@@ -52011,14 +52023,14 @@ components:
                         maxItems: 100
                         description: |-
                             Registered bootstrap keys, for example insights. Repeat the parameter for
-                             several fast/slow keys. Omit when using tier.
+                             several fast, slow, or slow-sized on-demand keys. Omit when using tier.
                     maxItems: 100
             description: |-
                 GetBootstrapDataRequest selects a fixed tier or registered bootstrap keys.
                  Exactly one selector is required: use tier OR keys, never both.
-                 Several keys are accepted when every key belongs to the fast or slow tier;
-                 an on-demand key must be requested alone. Empty, unknown and mixed
-                 selectors return HTTP 400.
+                 Several keys are accepted when every key belongs to the fast, slow, or
+                 slow-sized on-demand set; large on-demand keys must be requested alone.
+                 Empty, unknown and mixed selectors return HTTP 400.
         worldmonitor_infrastructure_v1_GetBootstrapDataResponse:
             type: object
             properties:
@@ -57307,7 +57319,7 @@ components:
                         description: Sparkline closes, oldest first. Bars with no trades are left out.
                 priceSource:
                     type: string
-                    description: Observed price provider, when known for Brent and WTI.
+                    description: Price source for Brent, WTI and natural gas.
                 priceBasis:
                     type: string
                     description: '"futures" for a futures quote, "spot" for a daily spot observation.'
@@ -57318,7 +57330,10 @@ components:
                 sparklineIntervalSeconds:
                     type: integer
                     format: int32
-                    description: 'Width of each sparkline bar in seconds: 300 for the 24-hour intraday series, 86400 for daily closes.'
+                    description: |-
+                        Width of each sparkline bar in seconds: 300 for the uncapped 5-minute intraday series on
+                         ListCommodityQuotes, scaled up on /api/bootstrap (where sparklines are capped at 96 points,
+                         e.g. 900 for 15-minute bars over 24 hours), or 86400 for daily closes.
                 sparklineStartAt:
                     type: integer
                     format: int64

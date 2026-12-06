@@ -4637,6 +4637,12 @@ export class PanelLayoutManager implements AppModule {
       // here so it stays off the eager main entry, but do not make plain chat depend
       // on the optional dashboard-control chunk being available.
       const panel = new ChatAnalystPanel();
+      // The country brief open on the dashboard (a map click opens one) is the
+      // country the user is looking at (#12010).
+      panel.setGeoContextProvider(() => {
+        const brief = this.ctx.countryBriefPage;
+        return brief?.isVisible() ? brief.getCode() : null;
+      });
       void import('@/app/agent-bus-applier')
         .then(({ applyAnalystActionWithUndo }) => {
           panel.setDashboardActionHandler((action) => applyAnalystActionWithUndo(this.ctx, action, {
@@ -5567,9 +5573,8 @@ export class PanelLayoutManager implements AppModule {
 
   private insertByOrder(grid: HTMLElement, el: HTMLElement, key: string): void {
     const idx = this.resolvedPanelOrder.indexOf(key);
-    if (idx === -1) { grid.appendChild(el); return; }
-    for (let i = idx + 1; i < this.resolvedPanelOrder.length; i++) {
-      const nextKey = this.resolvedPanelOrder[i]!;
+    const laterKeys = idx === -1 ? [] : this.resolvedPanelOrder.slice(idx + 1);
+    for (const nextKey of laterKeys) {
       const nextEl = grid.querySelector(`[data-panel="${CSS.escape(nextKey)}"]`);
       // `parentNode === grid` guard: querySelector returns nodes that match
       // ANY descendant, but a concurrent DOM mutation (browser extension,
@@ -5578,10 +5583,10 @@ export class PanelLayoutManager implements AppModule {
       // insertBefore throws `NotFoundError: The node before which the new
       // node is to be inserted is not a child of this node.`
       // (WORLDMONITOR-Q6). If the reference moved, fall through to the
-      // appendChild path so the panel still lands in the grid.
+      // end-of-grid path so the panel still lands in the grid.
       if (nextEl && nextEl.parentNode === grid) { grid.insertBefore(el, nextEl); return; }
     }
-    grid.appendChild(el);
+    grid.insertBefore(el, grid.querySelector(':scope > .add-panel-block'));
   }
 
   private wasUltraWide = false;

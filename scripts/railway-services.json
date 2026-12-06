@@ -1215,6 +1215,7 @@
       "scripts/seed-food-prices-ucda.mjs",
       "scripts/seed-imf-macro.mjs",
       "scripts/seed-national-debt.mjs",
+      "scripts/seed-national-debt-treasury.mjs",
       "scripts/seed-physical-premiums.mjs",
       "scripts/seed-statcan-wds.mjs",
       "scripts/seed-trade-sitc-my.mjs",
@@ -2437,7 +2438,6 @@
   {
     "entry": "scripts/seed-media-framing.mjs",
     "deployMode": "nixpacks-root-scripts",
-    "lifecycle": "planned",
     "service": "seed-media-framing",
     "startCommand": "node seed-media-framing.mjs",
     "requiredEnv": [

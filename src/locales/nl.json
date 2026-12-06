@@ -3181,7 +3181,12 @@
       "gateDescription": "Landenberichtgeving is onderdeel van Pro. Zie hoe media uit elk land over elk land berichtten, en waar geen berichtgeving vandaan kwam.",
       "noOutletFromRegion": "Geen enkel medium uit {{region}} berichtte in deze periode over {{country}}.",
       "intlOrganisations": "Internationale organisaties",
-      "checkingPlan": "Je abonnement wordt gecontroleerd…"
+      "checkingPlan": "Je abonnement wordt gecontroleerd…",
+      "storyMethodSharedWording": "'Dezelfde formulering' toont vijf of meer woorden achter elkaar die koppen van verschillende nieuwsredacties delen. Het is agentuurkopij als Reuters, AP of AFP de woorden ook gebruikten, of een kop één van hen als bron vermeldt. Een match toont dat de woorden gelijk zijn, niet waarom.",
+      "sameWording": "Dezelfde formulering",
+      "sameWordingWire": "Agentuurkopij, media: {{count}}",
+      "sameWordingUnrelated": "Niet-gerelateerde media: {{count}}",
+      "audienceDiaspora": "Diasporapubliek"
     },
     "widgetBuilder": {
       "loadFailed": "De Widgetbouwer kon niet worden geopend. Laad de pagina opnieuw en probeer het nog eens."
@@ -5655,7 +5660,8 @@
       "agoHours": "{{count}} u geleden",
       "agoDays": "{{count}} d geleden",
       "clear": "Helder",
-      "clouded": "Bewolking {{pct}}%",
+      "cloudAtPoint": "Bewolking op punt",
+      "sceneCloud": "Scène voor {{pct}}% bewolkt",
       "tabImage": "Scène",
       "tabChange": "Vergelijken",
       "metaAcquired": "Opgenomen",
@@ -5799,7 +5805,7 @@
       "change": "Locatie wijzigen",
       "showUtc": "UTC",
       "showLocal": "Lokale tijd",
-      "alert": "Waarschuwen vóór elke open passage boven het punt, en bij elk nieuw wolkenvrij beeld.",
+      "alert": "Waarschuwen bij opnamevensters en bevestigde veranderingen.",
       "alertCta": "Waarschuwing instellen · Pro",
       "height": {
         "collapsed": "Paneel samengevouwen. Uitvouwen naar halve hoogte",
@@ -5887,7 +5893,7 @@
       "clouded": "Bewolking op punt · {{pct}}%",
       "cloudShadow": "Schaduw op punt",
       "spotNotChecked": "Puntbewolking onbekend",
-      "sceneCloud": "Scène {{pct}}% bewolkt · punt onbekend",
+      "sceneCloud": "Scène voor {{pct}}% bewolkt · punt onbekend",
       "radar": "Radar · niet beïnvloed door bewolking"
     },
     "tile": {
@@ -6169,7 +6175,9 @@
         "failedBody": "We konden de overstap niet bevestigen. Controleer uw plan in de factureringsportal voordat u het opnieuw probeert, of e-mail support@worldmonitor.app.",
         "accountChangedTitle": "Account gewijzigd",
         "accountChangedBody": "U bent na deze offerte van account gewisseld. Start de overstap opnieuw vanuit het account dat u naar Pro Jaarlijks wilt overzetten.",
-        "unavailable": "We kunnen de prijs van de overstap nu niet berekenen. Probeer het over een paar minuten opnieuw, of e-mail support@worldmonitor.app."
+        "unavailable": "We kunnen de prijs van de overstap nu niet berekenen. Probeer het over een paar minuten opnieuw, of e-mail support@worldmonitor.app.",
+        "declinedTitle": "Betaling geweigerd",
+        "declinedBody": "Uw betaling is geweigerd en uw plan is niet gewijzigd. Werk uw betalingsmethode bij in de factureringsportal en probeer het opnieuw."
       },
       "dataExport": {
         "heading": "Jouw gegevens",
