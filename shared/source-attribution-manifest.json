@@ -2075,8 +2075,8 @@
       "provider": "U.S. Bureau of Economic Analysis (BEA)",
       "kind": "structured",
       "observed": true,
-      "license": "U.S. government public-domain release schedule",
-      "attribution": "U.S. Bureau of Economic Analysis news release schedule.",
+      "license": "U.S. government public-domain data",
+      "attribution": "U.S. Bureau of Economic Analysis news release schedule and GDP vintage history.",
       "status": "reviewed",
       "references": [
         {
@@ -18749,6 +18749,9 @@
       "attribution": "Credit www.gov.br and link to the original upstream API/dataset.",
       "status": "terms-review",
       "references": [
+        {
+          "path": "scripts/_regional-energy-source.mjs"
+        },
         {
           "path": "scripts/seed-fuel-prices.mjs"
         },
