@@ -51,6 +51,7 @@ const {
 } = require('./lib/llm-model-policy.cjs');
 const xNewsAccounts = require('./lib/x-news-accounts.cjs');
 const { SAUDI_CIVIL_DEFENSE, MAX_POST_CHARS, publishSaudiCivilDefenseAlerts } = require('./lib/saudi-civil-defense-alerts.cjs');
+const { reconcileUkraineAlertsState, MONITORED_OBLAST_COUNT } = require('./lib/ukraine-alerts.cjs');
 const { publishChokepointDisruptionAlerts } = require('./lib/chokepoint-disruption-alerts.cjs');
 const notifyPolicy = require('./lib/notification-publish-policy.cjs');
 const { SHIPPING_CARRIERS, buildShippingStress } = require('./lib/shipping-stress.cjs');
@@ -231,13 +232,9 @@ const RSS_ALLOWED_DOMAINS = new Set(requireShared('rss-allowed-domains.cjs'));
 const rssGuardedLookup = createGuardedLookup();
 const RSS_ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 const RSS_MAX_BODY_BYTES = 5 * 1024 * 1024;
-// Extra request headers for hosts whose edge stalls the default set.
-// Smartraveller's Akamai edge stalls a request that claims to be Chrome
-// without Chrome's Sec-Fetch-Mode header (read ETIMEDOUT from Railway since
-// 2026-12-04); with `Sec-Fetch-Mode: cors` it answers 200 in under a second.
-const RSS_HOST_EXTRA_HEADERS = new Map([
-  ['www.smartraveller.gov.au', { 'Sec-Fetch-Mode': 'cors' }],
-]);
+// Extra request headers for hosts whose edge refuses the default set. The
+// feed validator applies the same table (#12339).
+const { rssHostExtraHeaders } = require('./shared/rss-host-headers.cjs');
 const { COMPARE_AND_DELETE_SCRIPT } = requireShared('compare-and-delete-script.cjs');
 
 // Log effective heap limit at startup (verifies NODE_OPTIONS=--max-old-space-size is active)
@@ -3251,6 +3248,186 @@ async function startOrefPollLoop() {
     orefFetchAlerts().catch(e => console.warn('[Relay] OREF poll error:', e?.message || e));
   }, OREF_POLL_INTERVAL_MS).unref?.();
   console.log(`[Relay] OREF poll loop started (interval ${OREF_POLL_INTERVAL_MS}ms)`);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Ukraine Air-Raid Alerts — Ubilling keyless JSON aggregator
+// ─────────────────────────────────────────────────────────────
+const UKRAINE_ALERTS_URL = 'https://ubilling.net.ua/aerialalerts/';
+const UKRAINE_ALERTS_REDIS_KEY = 'alerts:ukraine:v1';
+const UKRAINE_ALERTS_STATE_KEY = 'relay:ukraine-alerts:state:v1';
+const UKRAINE_ALERTS_META_KEY = 'seed-meta:alerts:ukraine';
+const UKRAINE_ALERTS_POLL_INTERVAL_MS = 15_000;
+const UKRAINE_ALERTS_HEARTBEAT_MS = 60_000;
+const UKRAINE_ALERTS_TTL_SECONDS = 600;
+const UKRAINE_ALERTS_STATE_TTL_SECONDS = 604800;
+
+const ukraineAlertsState = {
+  reconciled: null,
+  hydrated: false,
+  lastPollAt: 0,
+  lastPersistedAt: 0,
+  lastPersistedSig: '',
+  lastError: null,
+  inFlight: false,
+};
+
+function ukraineAlertsSignature(state) {
+  if (!state) return '';
+  return JSON.stringify({
+    available: state.available,
+    unavailableReason: state.unavailableReason,
+    source: state.source,
+    alerts: state.alerts.map((a) => [a.id, a.changedAtMs, a.held]),
+  });
+}
+
+async function pollUkraineAlerts() {
+  if (ukraineAlertsState.inFlight) return;
+  ukraineAlertsState.inFlight = true;
+  try {
+    if (UPSTASH_ENABLED && !ukraineAlertsState.hydrated) {
+      const hydrated = await bootstrapUkraineAlertsFromRedis();
+      if (!hydrated) {
+        ukraineAlertsState.lastPollAt = Date.now();
+        ukraineAlertsState.lastError = 'redis_state_hydration_failed';
+        return;
+      }
+    }
+    const resp = await fetch(UKRAINE_ALERTS_URL, {
+      headers: {
+        'User-Agent': 'WorldMonitor/1.0 (+https://www.worldmonitor.app)',
+        'Accept': 'application/json',
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const raw = await resp.json();
+    const nowMs = Date.now();
+    const next = reconcileUkraineAlertsState(ukraineAlertsState.reconciled, raw, nowMs);
+    ukraineAlertsState.reconciled = next;
+    ukraineAlertsState.lastPollAt = nowMs;
+    ukraineAlertsState.lastError = next.available ? null : next.unavailableReason;
+
+    if (!UPSTASH_ENABLED) return;
+
+    const sig = ukraineAlertsSignature(next);
+    const heartbeatDue = (nowMs - ukraineAlertsState.lastPersistedAt) >= UKRAINE_ALERTS_HEARTBEAT_MS;
+    if (sig === ukraineAlertsState.lastPersistedSig && !heartbeatDue) return;
+
+    const payload = {
+      available: next.available,
+      unavailableReason: next.unavailableReason,
+      alerts: next.alerts,
+      source: next.source,
+      feedTimestampMs: next.feedTimestampMs,
+      fetchedAtMs: next.fetchedAtMs,
+      totalMonitoredOblasts: next.totalMonitoredOblasts || MONITORED_OBLAST_COUNT,
+      lastActiveAlertMs: next.lastActiveAlertMs || 0,
+      quietSinceMs: next.quietSinceMs || 0,
+    };
+    // Persist 24h freeze clocks and 90s clearing holds in 7-day relay state
+    // alongside the 600s payload. Only mark persistence complete when BOTH
+    // writes succeed, and stamp persistedAtMs so bootstrap always picks the
+    // newer clocks if one write succeeded before a crash.
+    const stateOk = await upstashSet(UKRAINE_ALERTS_STATE_KEY, {
+      lastActiveAlertMs: next.lastActiveAlertMs || 0,
+      quietSinceMs: next.quietSinceMs || 0,
+      activeMap: next.activeMap || {},
+      persistedAtMs: nowMs,
+    }, UKRAINE_ALERTS_STATE_TTL_SECONDS);
+    const ok = await envelopeWrite(UKRAINE_ALERTS_REDIS_KEY, payload, UKRAINE_ALERTS_TTL_SECONDS, {
+      recordCount: next.alerts.length,
+      sourceVersion: 'ubilling',
+      zeroOk: true,
+    });
+    if (ok && stateOk) {
+      ukraineAlertsState.lastPersistedSig = sig;
+      ukraineAlertsState.lastPersistedAt = nowMs;
+    }
+    if (ok && next.available) {
+      // Only refresh seed-meta when the upstream feed itself is healthy and fresh;
+      // a stale or frozen upstream lets /api/health age out to STALE_SEED.
+      await upstashSet(UKRAINE_ALERTS_META_KEY, {
+        fetchedAt: nowMs,
+        recordCount: next.alerts.length,
+      }, 604800);
+      await upstashSet('seed-activated:alerts:ukraine', { activatedAt: nowMs }, 2592000);
+    }
+  } catch (err) {
+    ukraineAlertsState.lastPollAt = Date.now();
+    ukraineAlertsState.lastError = err?.message || String(err);
+  } finally {
+    ukraineAlertsState.inFlight = false;
+  }
+}
+
+async function bootstrapUkraineAlertsFromRedis() {
+  if (!UPSTASH_ENABLED) {
+    ukraineAlertsState.hydrated = true;
+    return true;
+  }
+  try {
+    let stateReadFailed = false;
+    const [persistedState, cached] = await Promise.all([
+      upstashGet(UKRAINE_ALERTS_STATE_KEY, (reason) => {
+        stateReadFailed = true;
+        console.warn(`[Relay] Ukraine alerts state read failed: ${reason}`);
+      }),
+      envelopeRead(UKRAINE_ALERTS_REDIS_KEY).catch(() => null),
+    ]);
+    if (stateReadFailed) {
+      ukraineAlertsState.hydrated = false;
+      return false;
+    }
+    const stateObj = persistedState && typeof persistedState === 'object' ? persistedState : null;
+    const cachedObj = cached && typeof cached === 'object' ? cached : null;
+    if (stateObj || cachedObj) {
+      const stateTs = Number(stateObj?.persistedAtMs) || 0;
+      const cachedTs = Number(cachedObj?.fetchedAtMs) || 0;
+      const preferCachedClocks = Boolean(cachedObj && cachedTs > stateTs);
+      const activeMap = stateObj?.activeMap && typeof stateObj.activeMap === 'object' && !Array.isArray(stateObj.activeMap)
+        ? stateObj.activeMap
+        : {};
+      ukraineAlertsState.reconciled = {
+        available: Boolean(cachedObj?.available),
+        unavailableReason: cachedObj?.unavailableReason || '',
+        alerts: Array.isArray(cachedObj?.alerts) ? cachedObj.alerts : [],
+        source: cachedObj?.source || '',
+        feedTimestampMs: Number(cachedObj?.feedTimestampMs) || 0,
+        fetchedAtMs: cachedTs,
+        totalMonitoredOblasts: Number(cachedObj?.totalMonitoredOblasts) || MONITORED_OBLAST_COUNT,
+        lastActiveAlertMs: Number(
+          preferCachedClocks
+            ? (cachedObj?.lastActiveAlertMs ?? stateObj?.lastActiveAlertMs)
+            : (stateObj?.lastActiveAlertMs ?? cachedObj?.lastActiveAlertMs),
+        ) || 0,
+        quietSinceMs: Number(
+          preferCachedClocks
+            ? (cachedObj?.quietSinceMs ?? stateObj?.quietSinceMs)
+            : (stateObj?.quietSinceMs ?? cachedObj?.quietSinceMs),
+        ) || 0,
+        activeMap,
+      };
+    }
+    ukraineAlertsState.hydrated = true;
+    return true;
+  } catch (err) {
+    ukraineAlertsState.hydrated = false;
+    console.warn('[Relay] Ukraine alerts Redis bootstrap failed:', err?.message || err);
+    return false;
+  }
+}
+
+async function startUkraineAlertsPollLoop() {
+  await bootstrapUkraineAlertsFromRedis();
+  pollUkraineAlerts().catch((e) => console.warn('[Relay] Ukraine alerts initial poll error:', e?.message || e));
+  setInterval(() => {
+    pollUkraineAlerts().catch((e) => console.warn('[Relay] Ukraine alerts poll error:', e?.message || e));
+  }, UKRAINE_ALERTS_POLL_INTERVAL_MS).unref?.();
+  console.log(`[Relay] Ukraine alerts poll loop started (interval ${UKRAINE_ALERTS_POLL_INTERVAL_MS}ms)`);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -14093,8 +14270,28 @@ function getCorsOrigin(req) {
 // handler) would otherwise be an unhandled rejection, which exits the relay on
 // Node 24 and takes every route and the AIS stream down with it. Route handlers
 // are dispatched with `return` so this one catch covers them.
-const server = http.createServer((req, res) => handleRelayRequest(req, res)
-  .catch((err) => handleRelayRequestFailure(res, err)));
+const server = http.createServer((req, res) => {
+  defaultErrorsToNoStore(res);
+  return handleRelayRequest(req, res).catch((err) => handleRelayRequestFailure(res, err));
+});
+
+// Cloudflare stamps its zone browser TTL on a response with no Cache-Control,
+// so a bare 401/403/429 sat in the caller's browser for 30 minutes. Error
+// responses are written from dozens of places, so the default lives here: an
+// error is uncacheable unless the route sets its own policy.
+function defaultErrorsToNoStore(res) {
+  const writeHead = res.writeHead;
+  res.writeHead = function writeHeadWithErrorDefault(statusCode, ...rest) {
+    const headers = rest[rest.length - 1];
+    const declared = this.hasHeader('cache-control')
+      || (Array.isArray(headers)
+        ? headers.some((entry, idx) => idx % 2 === 0 && String(entry).toLowerCase() === 'cache-control')
+        : Boolean(headers && typeof headers === 'object'
+          && Object.keys(headers).some((name) => name.toLowerCase() === 'cache-control')));
+    if (statusCode >= 400 && !declared) this.setHeader('Cache-Control', 'no-store');
+    return writeHead.call(this, statusCode, ...rest);
+  };
+}
 
 function handleRelayRequestFailure(res, err) {
   console.error('[Relay] request handler failed:', err?.name || 'Error', err?.message || '');
@@ -14318,6 +14515,13 @@ async function handleRelayRequest(req, res) {
         hasError: !!orefState.lastError,
         redisEnabled: UPSTASH_ENABLED,
         bootstrapSource: orefState.bootstrapSource,
+      },
+      ukraineAlerts: {
+        available: !!ukraineAlertsState.reconciled?.available,
+        alertCount: ukraineAlertsState.reconciled?.alerts?.length || 0,
+        unavailableReason: ukraineAlertsState.reconciled?.unavailableReason || null,
+        lastPollAt: ukraineAlertsState.lastPollAt ? new Date(ukraineAlertsState.lastPollAt).toISOString() : null,
+        hasError: !!ukraineAlertsState.lastError,
       },
       memory: {
         rss: `${(mem.rss / 1024 / 1024).toFixed(0)}MB`,
@@ -14870,7 +15074,7 @@ async function handleRelayRequest(req, res) {
             // gzip only: the body handler below decodes gzip and deflate, and
             // gzip is the one every server that compresses supports.
             'Accept-Encoding': 'gzip',
-            ...RSS_HOST_EXTRA_HEADERS.get(new URL(url).hostname),
+            ...rssHostExtraHeaders(new URL(url).hostname),
             ...conditionalHeaders,
           },
           timeout: 15000,
@@ -17110,6 +17314,7 @@ server.listen(PORT, RELAY_BIND_HOST, () => {
       console.warn('[Relay] X poll startup failed:', error?.message || error);
     });
   startOrefPollLoop();
+  startUkraineAlertsPollLoop();
   startUcdpSeedLoop();
   startMarketDataSeedLoop();
   // Aviation + NOTAM seeds — standalone Railway cron — scripts/seed-aviation.mjs
