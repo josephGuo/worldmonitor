@@ -12,7 +12,7 @@ The inventory is **generated, not hand-written**: `scripts/source-attribution.mj
 ## Observed Source Inventory
 
 {/* BEGIN GENERATED SOURCE ATTRIBUTION */}
-This generated inventory covers **1417 active source hosts** representing **1382 active providers** (**421 structured/API**, **981 feed**, and **30 operational-status** hosts). It is derived from source declarations in `scripts/`, `server/`, `api/`, and `src/`. Each row shows the configured provider identity and where the source is referenced. Syndication transports such as FeedBurner and Google News remain listed as hosts and are not counted as publishers.
+This generated inventory covers **1418 active source hosts** representing **1383 active providers** (**422 structured/API**, **981 feed**, and **30 operational-status** hosts). It is derived from source declarations in `scripts/`, `server/`, `api/`, and `src/`. Each row shows the configured provider identity and where the source is referenced. Syndication transports such as FeedBurner and Google News remain listed as hosts and are not counted as publishers.
 
 | Provider | Observed surface |
 | --- | --- |
@@ -145,7 +145,7 @@ This generated inventory covers **1417 active source hosts** representing **1382
 | awate.com (awate.com) | feed — scripts/shared/news-catalog.json |
 | awokonewspaper.sl (awokonewspaper.sl) | feed — scripts/shared/news-catalog.json |
 | aws.amazon.com (aws.amazon.com) | structured — scripts/comparison-shortlist.mjs |
-| Axiom telemetry (api.axiom.co) | structured — api/_usage-telemetry.js, scripts/deploy-error-canary.mjs, scripts/lib/llm-telemetry.cjs, scripts/llm-error-monitor.mjs, +3 more |
+| Axiom telemetry (api.axiom.co) | structured — api/_usage-telemetry.js, scripts/lib/llm-telemetry.cjs, scripts/seed-forecasts.mjs, server/_shared/usage.ts |
 | AyiboPost (ayibopost.com) | feed — scripts/shared/news-catalog.json |
 | azathabar.com (azathabar.com) | feed — scripts/shared/news-catalog.json |
 | azattyq.org (azattyq.org) | feed — scripts/shared/news-catalog.json |
@@ -724,7 +724,7 @@ This generated inventory covers **1417 active source hosts** representing **1382
 | news.cn (news.cn) | feed — scripts/shared/news-catalog.json |
 | news.crunchbase.com (news.crunchbase.com) | feed — scripts/shared/news-catalog.json |
 | news.err.ee (news.err.ee) | feed — scripts/shared/news-catalog.json |
-| news.google.com (news.google.com) | feed+structured (syndication transport) — scripts/shared/news-catalog.json, scripts/source-catalog-identity.mjs, server/worldmonitor/market/v1/stock-news-search.ts, shared/country-coverage-rules.ts |
+| news.google.com (news.google.com) | feed+structured (syndication transport) — scripts/lib/google-news-article-link.cjs, scripts/shared/news-catalog.json, scripts/source-catalog-identity.mjs, server/worldmonitor/market/v1/stock-news-search.ts, +1 more |
 | news.mit.edu (news.mit.edu) | feed — scripts/shared/news-catalog.json |
 | news.mn (news.mn) | feed — scripts/shared/news-catalog.json |
 | news.mongabay.com (news.mongabay.com) | feed — scripts/shared/news-catalog.json |
@@ -1122,6 +1122,7 @@ This generated inventory covers **1417 active source hosts** representing **1382
 | unstats.un.org (unstats.un.org) | structured — scripts/build-un-m49-regions.mjs |
 | urlhaus-api.abuse.ch (urlhaus-api.abuse.ch) | structured — scripts/ais-relay.cjs, scripts/seed-cyber-threats.mjs |
 | US Restricted Parties feed (Tensorust LLC) (release-assets.githubusercontent.com) | structured — scripts/_us-restricted-sanctions.mjs |
+| us-east-1.aws.edge.axiom.co (us-east-1.aws.edge.axiom.co) | structured — scripts/deploy-error-canary.mjs, scripts/llm-error-monitor.mjs, scripts/triage-agent-feedback.mjs |
 | USDA FAS PSD (api.fas.usda.gov) | structured — scripts/seed-food-stocks.mjs |
 | USDA FAS PSD (apps.fas.usda.gov) | Excluded / candidate — No current fetch observed |
 | USGS ScienceBase (Mineral Commodity Summaries) (www.sciencebase.gov) | structured — scripts/seed-mineral-production.mjs, scripts/seed-supply-vulnerability.mjs |
@@ -1168,7 +1169,7 @@ This generated inventory covers **1417 active source hosts** representing **1382
 | World Monitor hosted API (api.worldmonitor.app) | feed+structured — api/a2a.ts, api/internal/mcp-grant-mint.ts, api/mcp/downstream.ts, api/mcp/skill-extension/generated.ts, +20 more |
 | World Monitor proxy (proxy.worldmonitor.app) | structured — api/widget-agent.ts, scripts/seed-security-advisories.mjs, src/utils/proxy.ts |
 | World Monitor web app (worldmonitor.app) | structured — api/_agent-metadata.ts, api/a2a.ts, api/ask.ts, api/internal/_mcp-oauth-nonce.ts, +55 more |
-| World Monitor web app (www.worldmonitor.app) | structured — api/_cors.js, api/a2a.ts, api/ask.ts, api/customer-portal.ts, +75 more |
+| World Monitor web app (www.worldmonitor.app) | structured — api/_cors.js, api/a2a.ts, api/ask.ts, api/customer-portal.ts, +74 more |
 | WorldMonitor test origin (worldmonitor.invalid) | structured — api/_md-url-twin.ts, src/shared/public-rpc-cache.ts, src/utils/dom-utils.ts |
 | worldmonitor.mintlify.dev (worldmonitor.mintlify.dev) | structured — api/docs-mcp.ts, src/config/docs-locale-seo.ts |
 | ws.cso.ie (ws.cso.ie) | structured — scripts/lib/food-prices-adapters/cso.mjs |
@@ -1298,6 +1299,7 @@ This generated inventory covers **1417 active source hosts** representing **1382
 | www.engadget.com (www.engadget.com) | feed — scripts/shared/news-catalog.json |
 | www.entekhab.ir (www.entekhab.ir) | feed — scripts/shared/news-catalog.json |
 | www.epdk.gov.tr (www.epdk.gov.tr) | structured — scripts/_epdk-crude-imports.mjs |
+| www.eppo.go.th (www.eppo.go.th) | structured — scripts/shared/regional-energy-feeds.json |
 | www.erb.org.zm (www.erb.org.zm) | structured — scripts/lib/regional-fuel-feeds.mjs, scripts/shared/regional-energy-feeds.json |
 | www.eskom.co.za (www.eskom.co.za) | structured — scripts/shared/regional-energy-feeds.json |
 | www.estadao.com.br (www.estadao.com.br) | feed — scripts/shared/news-catalog.json |

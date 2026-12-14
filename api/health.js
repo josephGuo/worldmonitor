@@ -812,6 +812,7 @@ const STANDALONE_KEYS = {
   regionalEnergyNosbih:  'energy:regional:nosbih:v1',
   regionalEnergyMepso:   'energy:regional:mepso:v1',
   regionalEnergyOsinergmin: 'energy:regional:osinergmin:v1',
+  regionalEnergyEppo: 'energy:regional:eppo:v1',
   resilienceIntervals:      'resilience:intervals:v13:US',
   sprPolicies:              'energy:spr-policies:v1',
   pipelinesGas:             'energy:pipelines:gas:v1',
@@ -3026,6 +3027,8 @@ const SEED_META = {
     cutover: { mode: 'activation-marker', fromKey: null, issue: 10051, activationKey: 'seed-activated:energy:regional-mepso' } },
   regionalEnergyOsinergmin: { key: 'seed-meta:energy:regional-osinergmin', maxStaleMin: 2160, firstPublicationMaxWaitMin: 1440, maxContentAgeMin: 20160, activationKey: 'seed-activated:energy:regional-osinergmin',
     cutover: { mode: 'activation-marker', fromKey: null, issue: 11559, activationKey: 'seed-activated:energy:regional-osinergmin' } },
+  regionalEnergyEppo: { key: 'seed-meta:energy:regional-eppo', maxStaleMin: 2160, firstPublicationMaxWaitMin: 1440, maxContentAgeMin: 30240, activationKey: 'seed-activated:energy:regional-eppo',
+    cutover: { mode: 'activation-marker', fromKey: null, issue: 12061, activationKey: 'seed-activated:energy:regional-eppo' } },
   cryptoSectors:        { key: 'seed-meta:market:crypto-sectors',             maxStaleMin: 120 }, // relay loop every ~30min; 120min = 2h = 4x interval
   ddosAttacks:          { key: 'seed-meta:cf:radar:ddos',                    maxStaleMin: 60 }, // seed-internet-outages publishes the payload before advancing this clock; outages cron ~15min; 60 = 4x interval
   economicStress:       { key: 'seed-meta:economic:stress-index',            maxStaleMin: 180 }, // computed in seed-economy afterPublish; cron ~1h; 180min = 3x interval
@@ -3274,6 +3277,7 @@ const ON_DEMAND_KEYS = new Set([
   'regionalEnergyNosbih',
   'regionalEnergyMepso',
   'regionalEnergyOsinergmin',
+  'regionalEnergyEppo',
   // New ICESat-2 probe: absent before the first daily climate bundle run. firstPublicationMaxWaitMin
   // bounds the grace to one day; seed-activated:climate:reservoir-levels revokes it.
   'reservoirLevels',
@@ -3549,6 +3553,7 @@ const ACTIVATION_MARKERS = {
   regionalEnergyNosbih: SEED_META.regionalEnergyNosbih.activationKey,
   regionalEnergyMepso: SEED_META.regionalEnergyMepso.activationKey,
   regionalEnergyOsinergmin: SEED_META.regionalEnergyOsinergmin.activationKey,
+  regionalEnergyEppo: SEED_META.regionalEnergyEppo.activationKey,
   reservoirLevels: SEED_META.reservoirLevels.activationKey,
   nationalDebtTreasury: SEED_META.nationalDebtTreasury.activationKey,
   orbitalCatalog: SEED_META.orbitalCatalog.activationKey,
@@ -5831,11 +5836,55 @@ function composeRiskScoresInputHealth(entry, rawMeta, checks, now, containmentEv
   const ciiInputs = assessCiiInputs(meta, now, sourceStatuses);
   const unfed = !ciiInputs.valid || ciiInputs.unfedFamilies.length > 0;
   if (!unfed && ciiInputs.dead.length === 0) return { ...entry, ciiInputs };
+  const nextStatus = entry.status === 'OK' || entry.status === 'COVERAGE_PARTIAL'
+    ? (unfed ? 'COVERAGE_DEGRADED' : 'COVERAGE_PARTIAL')
+    : entry.status;
+  // A missing, unusable, unreported, or over-quiet input means the served
+  // scores lack that signal, so it is never contained. Checking the producer's
+  // own report without sourceStatuses prevents a contained stale sourceCheck
+  // from masking an expired or invalid quietSince clock. When every family is
+  // still fed, every producer input is healthy on its own, and every dead entry
+  // is only a stale-but-contained sibling source check (the scorer still read
+  // and scored its retained last-good payload), riskScores inherits containment
+  // from those source checks while keeping COVERAGE_PARTIAL visible in problems
+  // and dataStatus.
+  const existingEvidence = containmentEvidenceByName?.get('riskScores');
+  const staleOnlyContained = !unfed
+    && ciiInputs.dead.length > 0
+    && CONTAINMENT_ELIGIBLE_STATUSES.has(nextStatus)
+    && existingEvidence?.usable === true
+    && Number.isFinite(existingEvidence.records)
+    && existingEvidence.records > 0
+    && assessCiiInputs(meta, now).dead.length === 0
+    && ciiInputs.dead.every((item) => (
+      item.state === 'stale'
+      && typeof item.sourceCheck === 'string'
+      && isContainedHealthWarning(checks?.[item.sourceCheck], containmentEvidenceByName?.get(item.sourceCheck), now)
+    ));
+  if (staleOnlyContained) {
+    containmentEvidenceByName.set('riskScores', { ...existingEvidence, status: nextStatus });
+    let earliestUntilMs = typeof entry.containmentUntil === 'string' ? Date.parse(entry.containmentUntil) : NaN;
+    for (const item of ciiInputs.dead) {
+      const sourceUntil = checks?.[item.sourceCheck]?.containmentUntil;
+      if (typeof sourceUntil !== 'string') continue;
+      const ms = Date.parse(sourceUntil);
+      if (Number.isFinite(ms) && (!Number.isFinite(earliestUntilMs) || ms < earliestUntilMs)) {
+        earliestUntilMs = ms;
+      }
+    }
+    const nextEntry = {
+      ...entry,
+      status: nextStatus,
+      ...(Number.isFinite(earliestUntilMs) ? { containmentUntil: new Date(earliestUntilMs).toISOString() } : {}),
+      ciiInputs,
+    };
+    return nextEntry;
+  }
   // Also on a stale verdict: otherwise it becomes a contained HEALTHY as the
   // seed-meta ages, while the served scores still lack the input.
   containmentEvidenceByName?.delete('riskScores');
   if (entry.status !== 'OK' && entry.status !== 'COVERAGE_PARTIAL') return { ...entry, ciiInputs };
-  return { ...entry, status: unfed ? 'COVERAGE_DEGRADED' : 'COVERAGE_PARTIAL', ciiInputs };
+  return { ...entry, status: nextStatus, ciiInputs };
 }
 
 function composeScorecardReadModelStatus(entry, raw, readError = false) {
@@ -7592,7 +7641,7 @@ export async function handleHealth(req, ctx, options = {}) {
   // 401 pins an auth failure; a cached 503 masks outage or refresh recovery).
   // Persistence can cross a retention deadline after classification. The cached
   // snapshot is already rejected at that deadline; recheck the cold response too.
-  for (const name of ['globalTendersContractsFinder', 'humanitarianSummary']) {
+  for (const name of ['globalTendersContractsFinder', 'humanitarianSummary', 'riskScores']) {
     const entry = checks[name];
     if (entry?.containmentUntil
       && isContainedHealthWarning(entry, containmentEvidenceByName.get(name), evaluationNow)
