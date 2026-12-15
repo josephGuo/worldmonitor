@@ -2872,6 +2872,9 @@
       "retrying": "Ponovno pokušavam…",
       "dismiss": "Odbaci"
     },
+    "checkoutPendingBanner": {
+      "message": "Nismo mogli potvrditi vaše plaćanje. Ako ste ga odobrili, plan se pokreće automatski. Ako niste, pokušajte ponovno."
+    },
     "proActivation": {
       "badge": "PRO",
       "progress": "Korak {{current}} od {{total}}",
@@ -4969,7 +4972,7 @@
   "auth": {
     "signIn": "Prijava",
     "createAccount": "Kreiraj račun",
-    "freeReason": "Besplatno: spremi raspored, prati zemlje, upozorenja",
+    "freeReason": "Besplatno: spremi raspored i upozorenja",
     "settings": "Postavke",
     "planBilling": "Plan i naplata",
     "passkeyOffer": {}

@@ -2800,6 +2800,9 @@
       "retrying": "Reintentando…",
       "dismiss": "Descartar"
     },
+    "checkoutPendingBanner": {
+      "message": "No pudimos confirmar tu pago. Si lo aprobaste, tu plan comenzará automáticamente. Si no, inténtalo de nuevo."
+    },
     "proActivation": {
       "badge": "PRO",
       "progress": "Paso {{current}} de {{total}}",
@@ -4959,7 +4962,7 @@
   "auth": {
     "signIn": "Iniciar Sesión",
     "createAccount": "Crear cuenta",
-    "freeReason": "Gratis: guarda tu diseño, sigue países, alertas",
+    "freeReason": "Gratis: guarda diseño y alertas",
     "settings": "Configuración",
     "planBilling": "Plan y facturación",
     "passkeyOffer": {}

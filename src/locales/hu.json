@@ -2850,6 +2850,9 @@
       "retrying": "Újrapróbálás…",
       "dismiss": "Eltüntetés"
     },
+    "checkoutPendingBanner": {
+      "message": "Nem tudtuk megerősíteni a fizetést. Ha jóváhagyta, az előfizetés automatikusan elindul. Ha nem, próbálja újra."
+    },
     "proActivation": {
       "badge": "PRO",
       "progress": "{{current}}. lépés / {{total}}",
@@ -4929,7 +4932,7 @@
   "auth": {
     "signIn": "Bejelentkezés",
     "createAccount": "Fiók létrehozása",
-    "freeReason": "Ingyenes: elrendezés mentése, országok követése, riasztások",
+    "freeReason": "Ingyenes: elrendezés és riasztások mentése",
     "settings": "Beállítások",
     "planBilling": "Csomag és számlázás",
     "passkeyOffer": {}

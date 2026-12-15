@@ -11,6 +11,7 @@ import type {
 import { ValidationError } from '../../../../src/generated/server/worldmonitor/news/v1/service_server';
 import {
   cachedFetchJsonWithMeta,
+  compareAndDeleteRedisKey,
   getCachedJson,
   setCachedJson,
   setCachedJsonIfAbsent,
@@ -18,6 +19,7 @@ import {
   readCachedJson,
   runRedisPipeline,
   runRedisTransaction,
+  isRedisConfigured,
   REDIS_PIPELINE_TIMEOUT_MS,
 } from '../../../_shared/redis';
 // @ts-expect-error — JS module, no declaration file
@@ -43,6 +45,12 @@ import {
   type FailedDigestAttempt,
   type LastGoodRead,
 } from './_lastgood-store';
+import { getEuPublicSafetySourceByUrl } from '../../../../shared/eu-public-safety-sources';
+import {
+  createRedisReportRetentionStore,
+  ingestReports,
+  parseFeedReportsForRetention,
+} from './_report-retention';
 import { markNoCacheResponse, setResponseHeader } from '../../../_shared/response-headers';
 import { getUsageScope } from '../../../_shared/usage';
 import { sha256Hex } from '../../../_shared/hash';
@@ -95,6 +103,7 @@ import COUNTRY_REGIONS from '../../../../scripts/shared/iso2-to-region.json';
 import { newsPublisherCoverageKey, newsPublisherReprintsKey, stripAttributionSuffix } from '../../../../shared/story-identity.js';
 // @ts-expect-error — JS module, no declaration file
 import { STORY_ALIAS_PUBLISH_SCRIPT } from '../../../../shared/story-alias-publish-script.mjs';
+import { decodeFeedEntry, encodeFeedEntry } from '../../../../scripts/shared/rss-feed-codec.mjs';
 import { RSS_FEED_RENEW_SCRIPT } from '../../../../shared/rss-feed-renew-script.mjs';
 import { classifyOpinion } from '../../../_shared/opinion-classifier.js';
 import { classifyFeelGood } from '../../../_shared/feelgood-classifier.js';
@@ -218,6 +227,9 @@ const COUNTRY_ITEMS_PER_FEED = 100;
 // the dashboard's ITEMS_PER_FEED=5 UI cap while bounding per-feed cache size.
 const ALERT_OVERFLOW_MAX_PER_FEED = 50;
 const MAX_ITEMS_PER_CATEGORY = 20;
+function capCategory(items: ParsedItem[]): ParsedItem[] {
+  return items.slice(0, MAX_ITEMS_PER_CATEGORY);
+}
 
 // Broad policy searches also return shopping deals and unrelated agency
 // reports. The AI Policy and Regulation panel keeps headlines about a digital
@@ -1285,6 +1297,47 @@ const CACHE_TTL_EMPTY_S = 300;
 // hours. The country pool, written only by a full parse, must last as long.
 const CACHE_TTL_COUNTRY_S = CACHE_TTL_HEALTHY_S * 2;
 
+// Deploy all readers before enabling writes. Turning this off leaves mixed reads intact.
+function storedFeed(entry: ParseResult) {
+  return process.env.RSS_FEED_COMPRESSION === '1' ? encodeFeedEntry(entry) : entry;
+}
+
+async function retainEuPublicSafetyReports(xml: string, feedUrl: string, nowMs: number): Promise<void> {
+  if (process.env.LOCAL_API_MODE === 'tauri-sidecar' || !isRedisConfigured()) return;
+  const spec = getEuPublicSafetySourceByUrl(feedUrl);
+  if (!spec) return;
+  try {
+    const parsed = parseFeedReportsForRetention(xml, spec, {
+      nowMs,
+      retainedFrom: 'beyond-feed-cap',
+    });
+    if (parsed.malformedFeed || parsed.candidates.length === 0) return;
+    const { reconciliation } = await ingestReports(
+      {
+        sourceId: spec.sourceId,
+        candidates: parsed.candidates,
+        preRejectedByReason: parsed.rejectedByReason,
+        inputCount: parsed.inputCount,
+      },
+      createRedisReportRetentionStore(),
+      { nowMs, captureOnly: true },
+    );
+    if (reconciliation.rejectedByReason.storage_budget) {
+      console.warn('[report-retention] source budget exceeded', spec.sourceId, reconciliation.rejectedByReason.storage_budget);
+    }
+  } catch (err) {
+    captureSilentError(err, { tags: { operation: 'report-retention', source: spec.sourceId } });
+    console.warn(`[report-retention] pre-cap capture failed source=${spec.sourceId}:`, err instanceof Error ? err.message : String(err));
+  }
+}
+
+function scheduleEuPublicSafetyRetention(xml: string, feedUrl: string, nowMs: number): void {
+  const task = retainEuPublicSafetyReports(xml, feedUrl, nowMs);
+  const ctx = getUsageScope()?.ctx;
+  if (ctx) ctx.waitUntil(task);
+  else void task;
+}
+
 /**
  * Stores a parse: digest rows under the feed key, the full variant's
  * retained country rows under their own key (see rssFeedCountryCacheKey).
@@ -1306,14 +1359,14 @@ async function writeFeedParse(feed: ServerFeed, variant: string, result: ParseRe
   }
   const { countryItems, ...entry } = result;
   if (!countryItems || countryItems.length === 0 || typeof entry.parsedAt !== 'number') {
-    await setCachedJson(feedKey, entry, ttlSeconds);
+    await setCachedJson(feedKey, storedFeed(entry), ttlSeconds);
     return entry;
   }
   const pool = { parsedAt: entry.parsedAt, items: countryItems };
   const countryKey = rssFeedCountryCacheKey(variant, feed.url);
   const commands = [
     ['SET', countryKey, JSON.stringify(pool), 'EX', CACHE_TTL_COUNTRY_S],
-    ['SET', feedKey, JSON.stringify(entry), 'EX', ttlSeconds],
+    ['SET', feedKey, JSON.stringify(storedFeed(entry)), 'EX', ttlSeconds],
   ];
   const results = await runRedisTransaction(commands);
   if (results.length !== commands.length || results.some(item => item?.error)) {
@@ -1338,6 +1391,7 @@ export async function fetchAndParseRss(
   feed: ServerFeed,
   variant: string,
   signal: AbortSignal,
+  opts?: { awaitRetention?: boolean },
 ): Promise<ParseResult> {
   // Cache key is rss:feed:v11 from rssFeedCacheKey in _rss-cache.ts. Digest readers must call that helper so they share one prefix.
   const cacheKey = rssFeedCacheKey(variant, feed.url);
@@ -1346,7 +1400,8 @@ export async function fetchAndParseRss(
     // Read the cache on every call. A cached zero-item parse is the throttle.
     // setCachedJson writes it with CACHE_TTL_EMPTY_S, so the next request
     // within 5 minutes hits cache instead of upstream.
-    const cached = (await getCachedJson(cacheKey)) as ParseResult | null;
+    const stored = await getCachedJson(cacheKey);
+    const cached = decodeFeedEntry(stored) as ParseResult | null;
     if (cached && (cached.items.length === 0 || cached.regionalEligibilityVersion === regionalEligibilityVersion(feed.url))) {
       if (cached.parsedTotal === 0 && cached.items.length === 0) {
         // Only a cached prior fetch failure is negative. A valid RSS body
@@ -1418,6 +1473,11 @@ export async function fetchAndParseRss(
       // Absent-only: a probe waits up to 16 s, and another build may have
       // stored a healthy parse of this feed meanwhile.
       if (attempt.failure !== 'deadline-abort') {
+        // A rejected compressed value would block SET NX. Remove only the
+        // original bytes, so a concurrent healthy replacement survives.
+        if (stored != null && cached === null) {
+          await compareAndDeleteRedisKey(cacheKey, JSON.stringify(stored));
+        }
         await setCachedJsonIfAbsent(cacheKey, empty, CACHE_TTL_EMPTY_S);
       } else {
         scheduleFeedProbe(feed, variant);
@@ -1445,6 +1505,16 @@ export async function fetchAndParseRss(
     // Long cache only for healthy parses; short cache for zero-from-zero so
     // transient upstream issues don't sticky-fail for an hour.
     const ttl = result.parsedTotal > 0 ? CACHE_TTL_HEALTHY_S : CACHE_TTL_EMPTY_S;
+    if (opts?.awaitRetention) {
+      const storedResult = await writeFeedParse(feed, variant, result, ttl);
+      if (result.parsedTotal > 0) {
+        await retainEuPublicSafetyReports(text, feed.url, result.fetchedAt);
+      }
+      return storedResult;
+    }
+    if (result.parsedTotal > 0) {
+      scheduleEuPublicSafetyRetention(text, feed.url, result.fetchedAt);
+    }
     return await writeFeedParse(feed, variant, result, ttl);
   } catch {
     return {
@@ -1501,7 +1571,7 @@ async function renewFeedEntry(cacheKey: string, renewed: ParseResult): Promise<v
   }
   await runRedisPipeline([[
     'EVAL', RSS_FEED_RENEW_SCRIPT, 1, cacheKey,
-    String(parsedAt), JSON.stringify(renewed), String(expiresAtMs),
+    String(parsedAt), JSON.stringify(storedFeed(renewed)), String(expiresAtMs),
   ]]);
 }
 
@@ -1559,6 +1629,7 @@ export async function refreshFeedCache(
   };
   if (source === 'direct' && direct.validators) result.validators = direct.validators;
   await writeFeedParse(feed, variant, result, CACHE_TTL_HEALTHY_S);
+  await retainEuPublicSafetyReports(text, feed.url, now);
   return 'updated';
 }
 
@@ -1616,7 +1687,7 @@ const feedProbes = new Set<Promise<void>>();
 function scheduleFeedProbe(feed: ServerFeed, variant: string): void {
   const probe = withRefreshSlot(async () => {
     const locked = await setCachedJsonIfAbsent(`rss:feed-probe-lock:v1:${variant}:${feed.url}`, 1, FEED_PROBE_LOCK_S);
-    if (locked) await fetchAndParseRss(feed, variant, new AbortController().signal);
+    if (locked) await fetchAndParseRss(feed, variant, new AbortController().signal, { awaitRetention: true });
   }).catch(() => undefined);
   feedProbes.add(probe);
   void probe.finally(() => feedProbes.delete(probe));
@@ -4808,7 +4879,7 @@ async function buildDigest(
         : items.filter((item) => typeof item.link !== 'string' || !revokedUrls.has(item.link));
       servableItems.push(...servable);
       ledgerDrops.perCategoryCap += Math.max(0, servable.length - MAX_ITEMS_PER_CATEGORY);
-      slicedByCategory.set(category, servable.slice(0, MAX_ITEMS_PER_CATEGORY));
+      slicedByCategory.set(category, capCategory(servable));
     }
 
     const allSliced = [...slicedByCategory.values()].flat();
@@ -5015,6 +5086,7 @@ async function publishAcceptedLabelCounts(response: ListFeedDigestResponse, dead
 
 /** Internal exports for unit tests only — do not import in production code. */
 export const __testing__ = {
+  capCategory,
   withRefreshSlot,
   FEED_REFRESH_CONCURRENCY,
   settleFeedProbes: async (): Promise<void> => {

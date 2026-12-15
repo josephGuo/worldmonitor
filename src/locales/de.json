@@ -2781,6 +2781,9 @@
       "retrying": "Wird erneut versucht…",
       "dismiss": "Ausblenden"
     },
+    "checkoutPendingBanner": {
+      "message": "Wir konnten Ihre Zahlung nicht bestätigen. Wenn Sie sie freigegeben haben, startet Ihr Tarif automatisch. Wenn nicht, versuchen Sie es erneut."
+    },
     "proActivation": {
       "badge": "PRO",
       "progress": "Schritt {{current}} von {{total}}",
@@ -4929,7 +4932,7 @@
   "auth": {
     "signIn": "Anmelden",
     "createAccount": "Konto erstellen",
-    "freeReason": "Gratis: Layout speichern, Ländern folgen, Alarme",
+    "freeReason": "Kostenlos: Layout & Alerts speichern",
     "settings": "Einstellungen",
     "planBilling": "Plan & Abrechnung",
     "passkeyOffer": {}

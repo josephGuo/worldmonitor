@@ -2834,6 +2834,9 @@
       "retrying": "Inajaribu tena...",
       "dismiss": "Ondoa"
     },
+    "checkoutPendingBanner": {
+      "message": "Hatukuweza kuthibitisha malipo yako. Ikiwa uliyaidhinisha, mpango wako utaanza kiotomatiki. Ikiwa sivyo, jaribu tena."
+    },
     "frameworkSelector": {
       "label": "Mfumo wa Uchambuzi",
       "defaultNeutral": "Chaguomsingi (Isiyoegemea upande wowote)",
@@ -4929,7 +4932,7 @@
   "auth": {
     "signIn": "Ingia",
     "createAccount": "Fungua akaunti",
-    "freeReason": "Bure: hifadhi mpangilio, fuata nchi, arifa",
+    "freeReason": "Bure: hifadhi mpangilio na arifa",
     "settings": "Mipangilio",
     "planBilling": "Mpango & malipo",
     "passkeyOffer": {}

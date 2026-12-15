@@ -2762,6 +2762,9 @@
       "retrying": "重试中…",
       "dismiss": "关闭"
     },
+    "checkoutPendingBanner": {
+      "message": "我们无法确认您的付款。如果您已批准付款，您的套餐将自动开始。如果没有，请重试。"
+    },
     "proActivation": {
       "badge": "PRO",
       "progress": "第 {{current}} 步，共 {{total}} 步",
@@ -4899,7 +4902,7 @@
   "auth": {
     "signIn": "登录",
     "createAccount": "创建账户",
-    "freeReason": "免费：保存布局、关注国家、获取提醒",
+    "freeReason": "免费：保存布局和提醒",
     "settings": "设置",
     "planBilling": "套餐与计费",
     "passkeyOffer": {}

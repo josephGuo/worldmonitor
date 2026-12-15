@@ -2362,6 +2362,9 @@
       "retrying": "Opnieuw proberen…",
       "dismiss": "Verwijderen"
     },
+    "checkoutPendingBanner": {
+      "message": "We konden je betaling niet bevestigen. Als je die hebt goedgekeurd, start je abonnement automatisch. Zo niet, probeer het opnieuw."
+    },
     "proActivation": {
       "badge": "PRO",
       "progress": "Stap {{current}} van {{total}}",
@@ -4929,7 +4932,7 @@
   "auth": {
     "signIn": "Aanmelden",
     "createAccount": "Account aanmaken",
-    "freeReason": "Gratis: layout opslaan, landen volgen, meldingen",
+    "freeReason": "Gratis: sla lay-out en meldingen op",
     "settings": "Instellingen",
     "planBilling": "Plan & facturering",
     "passkeyOffer": {}

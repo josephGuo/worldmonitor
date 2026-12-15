@@ -2819,6 +2819,9 @@
       "retrying": "Ponawianie…",
       "dismiss": "Odrzuć"
     },
+    "checkoutPendingBanner": {
+      "message": "Nie udało się potwierdzić płatności. Jeśli została przez Ciebie zatwierdzona, plan uruchomi się automatycznie. Jeśli nie, spróbuj ponownie."
+    },
     "proActivation": {
       "badge": "PRO",
       "progress": "Krok {{current}} z {{total}}",
@@ -4989,7 +4992,7 @@
   "auth": {
     "signIn": "Zaloguj się",
     "createAccount": "Utwórz konto",
-    "freeReason": "Za darmo: zapisz układ, obserwuj kraje, alerty",
+    "freeReason": "Za darmo: zapisz układ i alerty",
     "settings": "Ustawienia",
     "planBilling": "Plan i rozliczenia",
     "passkeyOffer": {}
