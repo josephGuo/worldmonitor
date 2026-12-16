@@ -511,7 +511,7 @@ it('Railway replays BFMTV, repairs interrupted moves and rejects all-invalid ing
   const now = Date.parse('2026-12-14T23:59:00Z');
   t.mock.method(Date, 'now', () => now);
   const env = process.env;
-  process.env = { ...env };
+  process.env = { ...env, PROXY_URL: '' };
   t.after(() => { process.env = env; });
   process.env.UPSTASH_REDIS_REST_URL = 'https://redis.invalid';
   process.env.UPSTASH_REDIS_REST_TOKEN = 'test';
@@ -520,9 +520,13 @@ it('Railway replays BFMTV, repairs interrupted moves and rejects all-invalid ing
   let failDelete = false;
   const readDays = new Set<string>();
   let active = source;
+  let mainStatus = 200;
+  let sectionStatus = 200;
+  let sectionXml = '';
   let xml = bfmtvFeed(now - 86400000);
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-    if (url === active.feedUrl) return new Response(xml);
+    if (url === active.feedUrl) return new Response(xml, { status: mainStatus });
+    if (url === active.safetyFeedUrl) return new Response(sectionXml, { status: sectionStatus });
     if (url !== 'https://redis.invalid/pipeline') return new Response(null, { status: 503 });
     const commands = JSON.parse(String(init.body));
     return Response.json(commands.map(([op, key, ...args]: string[]) => {
@@ -554,6 +558,42 @@ it('Railway replays BFMTV, repairs interrupted moves and rejects all-invalid ing
       return { result: 1 };
     }));
   });
+  active = getEuPublicSafetySource('Le Progrès')!;
+  assert.equal(active.safetyFeedUrl, 'https://www.leprogres.fr/faits-divers-justice/rss');
+  const items = (...ids: string[]) => '<rss><channel>' + ids.map(id =>
+    '<item><title>Accident à Lyon</title><link>https://www.leprogres.fr/' + id +
+    '</link><pubDate>Mon, 14 Dec 2026 12:00:00 GMT</pubDate></item>').join('') + '</channel></rss>';
+  xml = items('main', 'shared');
+  sectionXml = items('shared', 'local');
+  const both = await seedEuPublicSafetyReports();
+  assert.equal(both.storedCount, 3);
+  assert.equal(both.duplicateCount, 1);
+  sectionXml = '<rss><channel>';
+  xml = items('main-next');
+  const partial = await seedEuPublicSafetyReports();
+  assert.equal(partial.storedCount, 1);
+  const malformedSection = { url: active.safetyFeedUrl, errorCode: 'MALFORMED_FEED' };
+  assert.deepEqual(partial.sources.find(s => s.sourceId === active.sourceId)?.failedFeeds, [malformedSection]);
+  xml = '<rss>';
+  const malformed = (await seedEuPublicSafetyReports()).sources.find(s => s.sourceId === active.sourceId);
+  assert.equal(malformed?.status, 'malformed-feed');
+  assert.deepEqual(malformed?.failedFeeds, [{ url: active.feedUrl, errorCode: 'MALFORMED_FEED' }, malformedSection]);
+  checkpoints.clear();
+  mainStatus = 503;
+  sectionStatus = 502;
+  const failed = (await seedEuPublicSafetyReports()).sources.find(s => s.sourceId === active.sourceId);
+  assert.equal(failed?.status, 'fetch-error');
+  assert.deepEqual(failed?.failedFeeds, [
+    { url: active.feedUrl, errorCode: 'HTTP_503' }, { url: active.safetyFeedUrl, errorCode: 'HTTP_502' },
+  ]);
+  checkpoints.clear();
+  mainStatus = sectionStatus = 200;
+  xml = '<html>Unavailable</html>';
+  sectionXml = items('local-next');
+  assert.equal((await seedEuPublicSafetyReports()).storedCount, 1);
+  hashes.clear();
+  checkpoints.clear();
+  readDays.clear();
   active = getEuPublicSafetySource('CERT-FR')!;
   for (const [suffix, body] of [
     ['rss', '<rss><channel><item><title>Notice</title><link>https://www.cert.cyber.gouv.fr/rss</link><pubDate>Mon, 14 Dec 2026 12:00:00 WET</pubDate><content:encoded>Notice details</content:encoded></item></channel></rss>'],
@@ -1061,7 +1101,7 @@ describe('Report retention hardening regression suite', () => {
     const { seedEuPublicSafetyReports } = await import('../scripts/seed-eu-public-safety-reports.mjs');
     t.mock.method(Date, 'now', () => nowMs + 300_000);
     const env = process.env;
-    process.env = { ...env, UPSTASH_REDIS_REST_URL: 'https://redis.promo.invalid', UPSTASH_REDIS_REST_TOKEN: 'test' };
+    process.env = { ...env, PROXY_URL: '', UPSTASH_REDIS_REST_URL: 'https://redis.promo.invalid', UPSTASH_REDIS_REST_TOKEN: 'test' };
     t.after(() => { process.env = env; });
     const dayKey = reportDayBucketKey('2026-12-14');
     const existingEdgeRow = {
@@ -1137,6 +1177,38 @@ describe('Report retention hardening regression suite', () => {
     });
   });
 
+  it('routes Sud Ouest and Nice-Matin via France and checks each redirect before proxying', async t => {
+    const { fetchFeedXml } = await import('../scripts/seed-eu-public-safety-reports.mjs');
+    const { default: proxy } = await import('../scripts/_proxy-utils.cjs');
+    const env = process.env;
+    process.env = { ...env, PROXY_URL: 'https://fixture:pass@gate.decodo.com:10001' };
+    t.after(() => { process.env = env; });
+    const signal = new AbortController().signal;
+    const source = getEuPublicSafetySource('Sud Ouest')!;
+    const direct = t.mock.method(globalThis, 'fetch', async () => new Response('direct'));
+    const tunnel = t.mock.method(proxy, 'proxyFetch', async (url, config, options) => {
+      assert.equal(config.auth, 'user-fixture-country-fr:pass');
+      assert.equal(options.signal, signal);
+      assert.equal(options.maxResponseBytes, 1_500_000);
+      assert.equal(options.truncateAtLimit, true);
+      if (url === source.feedUrl) return { status: 302, location: '/next' };
+      return { ok: true, status: 200, buffer: Buffer.from('<rss/>') };
+    });
+    const read = () => fetchFeedXml(source.feedUrl, signal, source.allowedLinkHosts);
+    assert.deepEqual(await read(), { ok: true, xml: '<rss/>' });
+    assert.equal(tunnel.mock.callCount(), 2);
+    const nice = getEuPublicSafetySource('Nice-Matin')!;
+    assert.deepEqual(await fetchFeedXml(nice.feedUrl, signal, nice.allowedLinkHosts), { ok: true, xml: '<rss/>' });
+    assert.equal(tunnel.mock.callCount(), 3);
+    tunnel.mock.mockImplementation(async () => ({ status: 302, location: 'https://example.org/feed' }));
+    assert.deepEqual(await read(), { ok: false, errorCode: 'DISALLOWED_REDIRECT' });
+    assert.equal(tunnel.mock.callCount(), 4);
+    assert.equal(direct.mock.callCount(), 0);
+    assert.equal((await fetchFeedXml('https://www.ici.fr/rss', signal)).xml, 'direct');
+    delete process.env.PROXY_URL;
+    assert.equal((await read()).xml, 'direct');
+  });
+
   it('fetchFeedXml enforces HTTPS redirect allowlist, hop cap, RSS_MAX_BYTES streaming truncation, and AbortError/TimeoutError classification', async (t) => {
     const { fetchFeedXml } = await import('../scripts/seed-eu-public-safety-reports.mjs');
 
@@ -1207,7 +1279,7 @@ describe('Report retention hardening regression suite', () => {
     const now = Date.parse('2026-12-14T15:00:00Z');
     t.mock.method(Date, 'now', () => now);
     const env = process.env;
-    process.env = { ...env, UPSTASH_REDIS_REST_URL: 'https://redis.iso.invalid', UPSTASH_REDIS_REST_TOKEN: 'test' };
+    process.env = { ...env, PROXY_URL: '', UPSTASH_REDIS_REST_URL: 'https://redis.iso.invalid', UPSTASH_REDIS_REST_TOKEN: 'test' };
     t.after(() => { process.env = env; });
 
     const failingSource = getEuPublicSafetySource('CERT-FR')!;
