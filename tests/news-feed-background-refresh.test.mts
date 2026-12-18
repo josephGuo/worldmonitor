@@ -713,6 +713,59 @@ describe('background refresh slots (#12439)', () => {
     return { releases, running };
   }
 
+  it('alternates waiting digests while preserving feed order within each digest', async () => {
+    redis = createRedisFetch({});
+    const started: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.host === 'redis.example') return redis.fetchImpl(input, init);
+      started.push(url.pathname);
+      return new Response(null, { status: 503 });
+    };
+    const entry = JSON.stringify(await parsed(['Healthy story'], { fetchedAt: Date.now() - 600_000 }));
+    const tasks: Promise<unknown>[] = [];
+    const { releases, running } = fillSlots();
+    try {
+      for (const names of [['a1', 'a2', 'a3'], ['b1', 'b2']]) {
+        const ctx = new DigestLifecycle({ waitUntil(p) { tasks.push(p); } });
+        for (const name of names) {
+          const feed = { name, url: `https://feeds.example.org/${name}` };
+          redis.redis.set(rssFeedCacheKey(VARIANT, feed.url), entry);
+          await runWithUsageScope({ ctx, requestId: ctx.lifecycleId, customerId: null, route: 'digest', tier: 0 },
+            () => fetchAndParseRss(feed, VARIANT, new AbortController().signal));
+        }
+        ctx.finish(200);
+        await tick();
+      }
+      releases[0]!(); // Reserved slot.
+      releases[1]!(); // One ordinary slot cycles through both digests.
+      await Promise.all(tasks);
+      assert.deepEqual(started, ['/a1', '/b1', '/a2', '/b2', '/a3']);
+    } finally {
+      for (const release of releases) release();
+      await Promise.all([...running, ...tasks]);
+    }
+  });
+
+  it('removes an expired digest without stranding the next waiting digest', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { releases, running } = fillSlots();
+    const expired = withRefreshSlot(async () => 'late', 10, Promise.resolve(), 'first');
+    const live = withRefreshSlot(async () => 'ran', 5_000, Promise.resolve(), 'second');
+    try {
+      await tick();
+      t.mock.timers.tick(10);
+      assert.equal(await expired, undefined);
+      releases[0]!();
+      releases[1]!();
+      await tick();
+      assert.equal(await Promise.race([live, Promise.resolve('stranded')]), 'ran');
+    } finally {
+      for (const release of releases) release();
+      await Promise.all(running);
+    }
+  });
+
   it('serves overlapping builds without registering a second queued refresh and allows retry after failure', async t => {
     install(() => new Response(null, { status: 503 }));
     seed(await parsed(['Healthy story'], { fetchedAt: Date.now() - 600_000 }));
@@ -746,6 +799,107 @@ describe('background refresh slots (#12439)', () => {
     assert.equal(retry.length, 1);
     assert.deepEqual(await Promise.all(retry), ['locked']);
   });
+
+  it('lets a completed follower release one refresh while the first gateway is stalled', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    install(() => new Response(rss(['Fresh story'])));
+    seed(await parsed(['Healthy story'], { fetchedAt: Date.now() - 600_000 }));
+    const tasks: Promise<unknown>[] = [];
+    const build = async () => {
+      const ctx = new DigestLifecycle({ waitUntil(p) { tasks.push(p); } });
+      await runWithUsageScope({ ctx, requestId: ctx.lifecycleId, customerId: null, route: 'digest', tier: 0 },
+        () => fetchAndParseRss(FEED, VARIANT, new AbortController().signal));
+      return ctx;
+    };
+    const first = await build();
+    const follower = await build();
+    assert.equal(tasks.length, 1);
+    assert.equal(upstreamCalls.length, 0);
+    follower.finish(200);
+    await tick();
+    try {
+      assert.equal(upstreamCalls.length, 1);
+      assert.equal(cachedEntry().items[0]?.title, 'Fresh story');
+    } finally {
+      first.finish(200);
+      await Promise.all(tasks);
+    }
+    assert.equal(upstreamCalls.length, 1);
+  });
+
+  for (const rollback of [0, 10_000]) {
+    it(`shares the gateway and slot deadline with a ${rollback} ms clock rollback`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      let now = Date.now();
+      t.mock.method(Date, 'now', () => now);
+      install(() => new Response(null, { status: 503 }));
+      seed(await parsed(['Healthy story'], { fetchedAt: Date.now() - 600_000 }));
+      const tasks: Promise<unknown>[] = [];
+      const ctx = new DigestLifecycle({ waitUntil(p) { tasks.push(p); } });
+      const { releases, running } = fillSlots();
+      try {
+        await runWithUsageScope({ ctx, requestId: ctx.lifecycleId, customerId: null, route: 'digest', tier: 0 },
+          () => fetchAndParseRss(FEED, VARIANT, new AbortController().signal));
+        assert.equal(tasks.length, 1);
+        let settled = false;
+        void tasks[0]!.then(() => { settled = true; });
+        t.mock.timers.tick(40_000);
+        now += 40_000 - rollback;
+        ctx.finish(200);
+        await tick(); // Let the refresh join the slot queue.
+        now += 19_999;
+        t.mock.timers.tick(19_999);
+        await tick();
+        assert.equal(settled, false);
+        now += 1;
+        t.mock.timers.tick(1);
+        await tick();
+        assert.equal(settled, true);
+        assert.equal(await tasks[0], undefined);
+      } finally {
+        for (const release of releases) release();
+        await Promise.all([...running, ...tasks]);
+      }
+      assert.equal(redis.redis.has(`rss:feed-refresh-lock:v1:${VARIANT}:${FEED.url}`), false);
+      assert.equal(upstreamCalls.length, 0);
+    });
+  }
+
+  it('rejects a late gateway handoff when the wall clock rolls back and the timer is delayed', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let wall = Date.now();
+    let elapsed = 0;
+    t.mock.method(Date, 'now', () => wall);
+    t.mock.method(performance, 'now', () => elapsed);
+    let ran = false;
+    const gateway = Promise.withResolvers<void>();
+    const refresh = withRefreshSlot(async () => { ran = true; }, 60_000, gateway.promise);
+    elapsed += 60_001;
+    wall += 50_001;
+    gateway.resolve();
+    await refresh;
+    assert.equal(ran, false);
+  });
+
+  for (const finish of [true, false]) {
+    it(`expires a deferred refresh when the gateway ${finish ? 'finishes late' : 'never finishes'}`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      let now = Date.now();
+      t.mock.method(Date, 'now', () => now);
+      install(() => new Response(null, { status: 503 }));
+      seed(await parsed(['Healthy story'], { fetchedAt: now - 600_000 }));
+      const tasks: Promise<unknown>[] = [];
+      const ctx = new DigestLifecycle({ waitUntil(p) { tasks.push(p); } });
+      await runWithUsageScope({ ctx, requestId: ctx.lifecycleId, customerId: null, route: 'digest', tier: 0 },
+        () => fetchAndParseRss(FEED, VARIANT, new AbortController().signal));
+      now += 60_000;
+      if (finish) ctx.finish(0);
+      else t.mock.timers.tick(60_000);
+      assert.deepEqual(await Promise.all(tasks), [undefined]);
+      assert.equal(upstreamCalls.length, 0);
+      assert.equal(redis.redis.has(`rss:feed-refresh-lock:v1:${VARIANT}:${FEED.url}`), false);
+    });
+  }
 
   it('keeps the replacement registered when a delayed queue timeout settles the old refresh', async t => {
     let now = Date.now();
@@ -791,6 +945,42 @@ describe('background refresh slots (#12439)', () => {
   });
 
   for (const leg of ['direct', 'relay']) {
+    it('releases the slot when ' + leg + ' headers ignore abort and discards a late response', async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      install(() => new Response(null, { status: 503 }));
+      if (leg === 'relay') process.env.WS_RELAY_URL = 'https://relay.example';
+      const origin = globalThis.fetch;
+      const late = Promise.withResolvers<Response>();
+      let signal: AbortSignal | null | undefined;
+      globalThis.fetch = async (input, init) => {
+        if (leg === 'direct' ? String(input) === FEED.url : String(input).startsWith('https://relay.example/')) {
+          signal = init?.signal;
+          return late.promise;
+        }
+        return origin(input, init);
+      };
+      const entry = await parsed(['Healthy story'], { fetchedAt: Date.now() - 600_000 });
+      seed(entry);
+      const outcome: unknown[] = [];
+      const refresh = withRefreshSlot(() => refreshFeedCache(FEED, VARIANT, entry))
+        .then(result => outcome.push(result));
+      const response = new Response(rss(['Late story']));
+      try {
+        await tick();
+        assert.equal(signal?.aborted, false);
+        t.mock.timers.tick(8_000);
+        await tick();
+        assert.equal(signal?.aborted, true);
+        assert.deepEqual(outcome, ['failed']);
+      } finally {
+        late.resolve(response);
+        await refresh;
+        await tick();
+      }
+      assert.equal(response.bodyUsed, true, 'cancel the late body');
+      assert.equal(cachedEntry().items[0]?.title, 'Healthy story');
+    });
+
     it('frees the slot when the ' + leg + ' response body ignores fetch abort', async t => {
       t.mock.timers.enable({ apis: ['setTimeout'] });
       let cancelled = false;
@@ -903,8 +1093,12 @@ it('traces a scheduled relay refresh through a stalled body and cache write with
   const cached = await runWithUsageScope({ ctx: trace, requestId: 'private', customerId: null, route: 'digest', tier: 0 },
     () => fetchAndParseRss(FEED, VARIANT, new AbortController().signal));
   assert.equal(cached.items[0]?.title, 'Healthy story');
-  await writer.write(new TextEncoder().encode(rss(['Fresh story'])));
+  assert.equal(tasks.length, 1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(redis.redis.has(`rss:feed-refresh-lock:v1:${VARIANT}:${FEED.url}`), false);
+  assert.equal(upstreamCalls.length, 0);
   trace.finish(200);
+  await writer.write(new TextEncoder().encode(rss(['Fresh story'])));
   await writer.close();
   await Promise.all(tasks);
   assert.equal(tasks.length, 1);
@@ -913,7 +1107,7 @@ it('traces a scheduled relay refresh through a stalled body and cache write with
     return JSON.parse(line.slice(line.indexOf(' ') + 1));
   });
   assert.deepEqual(events.map(e => e.event), ['gateway', 'drained']);
-  assert.equal(events[0].refresh.pending.relay_body.count, 1);
+  assert.equal(events[0].refresh.pending.queue.count, 1);
   assert.deepEqual(Object.keys(events[1].refresh.max_ms),
     ['queue', 'lock', 'direct_headers', 'relay_headers', 'relay_body', 'parse', 'write', 'retention']);
   assert.deepEqual(events[1].refresh.outcomes, { updated: 1 });
