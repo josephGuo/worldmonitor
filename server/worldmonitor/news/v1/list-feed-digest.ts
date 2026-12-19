@@ -1586,9 +1586,10 @@ export const FEED_REFRESH_AFTER_MS = 5 * 60_000;
 const FEED_REFRESH_LOCK_S = 120;
 // Bounds a build's background fan-out; the rest wait for a free slot.
 const FEED_REFRESH_CONCURRENCY = 20;
-// A completed gateway can release hundreds of ordinary refreshes at once.
-// Leave the last slot available for immediate work, including report capture.
-const DEFERRED_REFRESH_LIMIT = FEED_REFRESH_CONCURRENCY - 1;
+// Slots open while this worker is building a digest. Twenty refreshes parsing
+// and writing beside a build doubled its stage times, and half of those builds
+// ran out of time for story adoption; builds beside at most four were unaffected.
+const FEED_REFRESH_BUILD_CONCURRENCY = 4;
 // How long a task may wait for a slot. Every queued task is held by
 // ctx.waitUntil, so an unbounded wait could keep the function alive to its
 // 300 s timeout (#12439). 60 s plus one task (at most about 30 s) stays far below it.
@@ -1701,78 +1702,99 @@ function feedHostForLog(url: string): string {
   }
 }
 
-let refreshesRunning = 0;
-const immediateRefreshQueue: Array<() => void> = [];
-// A single full build can queue hundreds of feeds. Rotate waiting digests
-// after each handoff so a later build need not wait for that entire burst.
-const deferredRefreshQueues: Array<{ id: string; waiters: Array<() => void> }> = [];
+interface RefreshSlots { running: number; queue: Array<() => void> }
+const newRefreshSlots = (): RefreshSlots => ({ running: 0, queue: [] });
+// Worker-wide: a build is slowed by every refresh on its worker, whichever request started it.
+let digestBuildsRunning = 0;
+let refreshesRunningOnWorker = 0;
+const sharedRefreshSlots = newRefreshSlots();
+const refreshSlotsByRequest = new WeakMap<object, RefreshSlots>();
 
-function nextDeferredRefresh(): (() => void) | undefined {
-  const group = deferredRefreshQueues.shift();
-  if (!group) return undefined;
-  const next = group.waiters.shift();
-  if (group.waiters.length) deferredRefreshQueues.push(group);
-  return next;
+/**
+ * Each request has its own slots and wakes only its own waiters. With one set
+ * per worker, a second request's refreshes all waited for the first request
+ * to hand over a slot. In production such a request never drained and ran
+ * into the 300 s limit (#12439).
+ */
+function requestRefreshSlots(): RefreshSlots {
+  const ctx = getUsageScope()?.ctx;
+  if (!ctx) return sharedRefreshSlots;
+  let slots = refreshSlotsByRequest.get(ctx);
+  if (!slots) {
+    slots = newRefreshSlots();
+    refreshSlotsByRequest.set(ctx, slots);
+  }
+  return slots;
+}
+
+function refreshSlotLimit(): number {
+  return digestBuildsRunning > 0 ? FEED_REFRESH_BUILD_CONCURRENCY : FEED_REFRESH_CONCURRENCY;
+}
+
+function startQueuedRefreshes(slots: RefreshSlots): void {
+  while (slots.running < refreshSlotLimit()) {
+    const next = slots.queue.shift();
+    if (!next) return;
+    slots.running += 1;
+    refreshesRunningOnWorker += 1;
+    next();
+  }
 }
 
 /**
- * Runs a background feed task in one of FEED_REFRESH_CONCURRENCY slots. A task
- * that waits longer than FEED_REFRESH_QUEUE_WAIT_MS is dropped and resolves
- * undefined without running: the next build that reads the feed schedules it
- * again. A finishing task hands its slot straight to the next waiter, so the
- * running count never passes the cap.
+ * Marks a digest build on this worker. Until the last overlapping build ends,
+ * every request runs its refreshes in FEED_REFRESH_BUILD_CONCURRENCY slots.
+ * The building request then fills its slots at once, before its response is
+ * sent. Another request refills when one of its own refreshes next finishes:
+ * it always has one running while it has waiters, so nothing waits on this
+ * request to be woken.
+ */
+async function withDigestBuild<T>(build: () => Promise<T>): Promise<T> {
+  const slots = requestRefreshSlots();
+  digestBuildsRunning += 1;
+  try {
+    return await build();
+  } finally {
+    digestBuildsRunning -= 1;
+    startQueuedRefreshes(slots);
+  }
+}
+
+/**
+ * Runs a background feed task in one of the request's FEED_REFRESH_CONCURRENCY
+ * slots. A task that waits longer than FEED_REFRESH_QUEUE_WAIT_MS is dropped
+ * and resolves undefined without running: the next build that reads the feed
+ * schedules it again. A waiter is counted as running before it is woken, so
+ * the running count never passes the cap.
+ *
+ * Some tasks start while the digest is still being built. A worker pauses
+ * once its last response is sent (#12691), so work held back until then can
+ * sit unrun until the 300 s limit (#12439).
  */
 async function withRefreshSlot<T>(
   task: () => Promise<T>,
   queueWaitMs = FEED_REFRESH_QUEUE_WAIT_MS,
-  ready?: Promise<void>,
-  lifecycleId = '',
 ): Promise<T | undefined> {
-  const limit = ready ? DEFERRED_REFRESH_LIMIT : FEED_REFRESH_CONCURRENCY;
+  const slots = requestRefreshSlots();
   let deadline: { wall: number; elapsed: number } | undefined;
-  if (ready || refreshesRunning >= limit) {
+  if (slots.running >= refreshSlotLimit()) {
     deadline = { wall: Date.now() + queueWaitMs, elapsed: performance.now() + queueWaitMs };
     const acquired = await new Promise<boolean>((resolve) => {
-      // Keep a single relative timer across both waits. Recomputing the
-      // remaining time at dispatch completion can extend it on clock rollback.
-      let expired = false;
-      let queue = immediateRefreshQueue;
       const waiter = (): void => {
         clearTimeout(timer);
         resolve(true);
       };
       const timer = setTimeout(() => {
-        expired = true;
-        const index = queue.indexOf(waiter);
-        if (index >= 0) {
-          queue.splice(index, 1);
-          if (ready && !queue.length) {
-            const group = deferredRefreshQueues.findIndex(g => g.waiters === queue);
-            if (group >= 0) deferredRefreshQueues.splice(group, 1);
-          }
-        }
+        const index = slots.queue.indexOf(waiter);
+        if (index >= 0) slots.queue.splice(index, 1);
         resolve(false);
       }, queueWaitMs);
-      const enqueue = () => {
-        if (expired) return;
-        if (refreshesRunning >= limit) {
-          if (ready) {
-            const group = deferredRefreshQueues.find(g => g.id === lifecycleId);
-            queue = group?.waiters ?? [];
-            if (!group) deferredRefreshQueues.push({ id: lifecycleId, waiters: queue });
-          }
-          queue.push(waiter);
-        } else {
-          refreshesRunning += 1;
-          waiter();
-        }
-      };
-      if (ready) void ready.then(enqueue);
-      else enqueue();
+      slots.queue.push(waiter);
     });
     if (!acquired) return undefined;
   } else {
-    refreshesRunning += 1;
+    slots.running += 1;
+    refreshesRunningOnWorker += 1;
   }
   try {
     // A busy worker can hand off a slot before the expiry timer fires.
@@ -1781,12 +1803,9 @@ async function withRefreshSlot<T>(
     if (deadline && (Date.now() >= deadline.wall || performance.now() >= deadline.elapsed)) return undefined;
     return await task();
   } finally {
-    // The running count includes the slot being handed off. Never pass the
-    // reserved slot to a deferred waiter, even when its timer is still live.
-    const next = immediateRefreshQueue.shift()
-      ?? (refreshesRunning <= DEFERRED_REFRESH_LIMIT ? nextDeferredRefresh() : undefined);
-    if (next) next();
-    else refreshesRunning -= 1;
+    slots.running -= 1;
+    refreshesRunningOnWorker -= 1;
+    startQueuedRefreshes(slots);
   }
 }
 
@@ -1815,42 +1834,25 @@ function scheduleFeedProbe(feed: ServerFeed, variant: string): void {
 
 // The Redis lock only runs after slot acquisition. Avoid queuing another
 // waitUntil for the same feed in this worker while the first build owns it.
-type ScheduledRefresh = { until: number; release?: () => void };
-const scheduledRefreshes = new Map<string, ScheduledRefresh>();
+const scheduledRefreshes = new Map<string, number>();
 
 function scheduleFeedRefresh(feed: ServerFeed, variant: string, cached: ParseResult, cacheKey: string): void {
   const ctx = getUsageScope()?.ctx;
   const now = Date.now();
-  const existing = scheduledRefreshes.get(cacheKey);
-  if (existing && existing.until > now) {
-    if (ctx instanceof DigestLifecycle) {
-      ctx.recordCoalescedRefresh();
-      // A stalled owner must not block a healthy follower. The first
-      // participating gateway to finish releases the one registered task.
-      if (existing.release) void ctx.gatewayFinished.then(existing.release);
-    }
+  if ((scheduledRefreshes.get(cacheKey) ?? 0) > now) {
+    if (ctx instanceof DigestLifecycle) ctx.recordCoalescedRefresh();
     return;
   }
   // A 304 writes this snapshot back. Copy before the build labels items in place (#12282).
   const snapshot = structuredClone(cached);
-  const entry: ScheduledRefresh = { until: now + FEED_REFRESH_QUEUE_WAIT_MS };
-  // Retention reads the uncapped feed. A report can leave it before dispatch
-  // finishes, so keep those sources on the original slot and lock path.
-  const ready = ctx instanceof DigestLifecycle && !retentionSource(feed.url) ? new Promise<void>(resolve => {
-    entry.release = resolve;
-    void ctx.gatewayFinished.then(resolve);
-  }) : undefined;
-  scheduledRefreshes.set(cacheKey, entry);
+  // A lost invocation must not suppress future builds indefinitely.
+  const until = now + FEED_REFRESH_QUEUE_WAIT_MS;
+  scheduledRefreshes.set(cacheKey, until);
   const trace = ctx instanceof DigestLifecycle ? ctx.beginRefresh(feedHostForLog(feed.url)) : undefined;
-  const refresh = withRefreshSlot(
-    () => refreshFeedCache(feed, variant, snapshot, undefined, trace?.mark),
-    FEED_REFRESH_QUEUE_WAIT_MS,
-    ready,
-    ctx instanceof DigestLifecycle ? ctx.lifecycleId : undefined,
-  )
+  const refresh = withRefreshSlot(() => refreshFeedCache(feed, variant, snapshot, undefined, trace?.mark))
     .catch(() => 'failed' as const)
     .finally(() => {
-      if (scheduledRefreshes.get(cacheKey) === entry) scheduledRefreshes.delete(cacheKey);
+      if (scheduledRefreshes.get(cacheKey) === until) scheduledRefreshes.delete(cacheKey);
     });
   // Update stage counts before waitUntil's settlement handler logs the drain.
   if (trace) void refresh.then(trace.settle);
@@ -2954,6 +2956,7 @@ async function readAdoptionState(
     remaining_ms: number; timeout_ms: number; slots: number; queued: number;
   };
   const reads: ReadTiming[] = [];
+  const adoptionSlots = requestRefreshSlots();
   let omitted = 0;
   function measure(kind: ReadTiming['kind'], offset: number, commands: number, timeoutMs: number) {
     if (!trace) return undefined;
@@ -2965,8 +2968,7 @@ async function readAdoptionState(
     }
     const read: ReadTiming = {
       kind, offset, commands, remaining_ms: deadlineAt - Date.now(), timeout_ms: timeoutMs,
-      slots: refreshesRunning,
-      queued: deferredRefreshQueues.reduce((n, group) => n + group.waiters.length, immediateRefreshQueue.length),
+      slots: refreshesRunningOnWorker, queued: adoptionSlots.queue.length,
     };
     reads.push(read);
     return read;
@@ -3466,7 +3468,8 @@ async function listWholeFeedDigest(
         async () => {
           leaderSlot = beginDigestAttempt(variant, lang, attemptedAt);
           try {
-            const result = await buildDigest(variant, lang, (await revokedPromise).urls);
+            const revokedUrls = (await revokedPromise).urls;
+            const result = await withDigestBuild(() => buildDigest(variant, lang, revokedUrls));
             digestTrace()?.mark('built');
             const totalItems = Object.values(result.categories).reduce((sum, b) => sum + b.items.length, 0);
             if (totalItems > 0) {
@@ -5317,7 +5320,9 @@ async function publishAcceptedLabelCounts(response: ListFeedDigestResponse, dead
 export const __testing__ = {
   capCategory,
   withRefreshSlot,
+  withDigestBuild,
   FEED_REFRESH_CONCURRENCY,
+  FEED_REFRESH_BUILD_CONCURRENCY,
   settleFeedProbes: async (): Promise<void> => {
     while (feedProbes.size > 0) await Promise.all(feedProbes);
   },
