@@ -3860,6 +3860,7 @@
     "monitoring": "Monitorování",
     "viewUSGS": "Zobrazit na USGS",
     "viewNRCan": "Zobrazit na Earthquakes Canada",
+    "viewEMSC": "Zobrazit na EMSC",
     "expired": "Vypršelo",
     "timeAgo": {
       "s": "před {{count}} s",
@@ -4376,7 +4377,6 @@
         "conflictSince": "Konflikt od",
         "peaceAgreements": "Mírové dohody",
         "recordedFatalities": "Zaznamenané oběti",
-        "totalFatalities": "Celkový počet obětí",
         "operationalSince": "V provozu od",
         "treaties": "Smlouvy",
         "iaeaStatus": "Status MAAE",

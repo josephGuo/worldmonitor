@@ -3868,6 +3868,7 @@
     "monitoring": "Мониторинг",
     "viewUSGS": "Смотреть на USGS",
     "viewNRCan": "Смотреть на Earthquakes Canada",
+    "viewEMSC": "Смотреть на EMSC",
     "expired": "Истёк",
     "timeAgo": {
       "s": "{{count}}с назад",
@@ -4376,7 +4377,6 @@
         "conflictSince": "Конфликт с",
         "peaceAgreements": "Мирные соглашения",
         "recordedFatalities": "Зафиксировано погибших",
-        "totalFatalities": "Всего погибших",
         "operationalSince": "В эксплуатации с",
         "treaties": "Договоры",
         "iaeaStatus": "Статус МАГАТЭ",

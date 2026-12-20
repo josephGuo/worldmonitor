@@ -3382,6 +3382,7 @@
     "monitoring": "Övervakning",
     "viewUSGS": "Visa på USGS",
     "viewNRCan": "Visa på Earthquakes Canada",
+    "viewEMSC": "Visa på EMSC",
     "expired": "Utgången",
     "timeAgo": {
       "s": "{{count}}s sedan",
@@ -3899,7 +3900,6 @@
         "conflictSince": "Konflikt sedan",
         "peaceAgreements": "Fredsavtal",
         "recordedFatalities": "Registrerade dödsfall",
-        "totalFatalities": "Totalt antal dödsfall",
         "operationalSince": "I drift sedan",
         "treaties": "Fördrag",
         "iaeaStatus": "IAEA-status",

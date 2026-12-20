@@ -3945,6 +3945,7 @@
     "monitoring": "Monitoring",
     "viewUSGS": "View on USGS",
     "viewNRCan": "View on Earthquakes Canada",
+    "viewEMSC": "View on EMSC",
     "expired": "Expired",
     "timeAgo": {
       "s": "{{count}}s ago",
@@ -4474,7 +4475,6 @@
         "conflictSince": "Conflict since",
         "peaceAgreements": "Peace agreements",
         "recordedFatalities": "Recorded fatalities",
-        "totalFatalities": "Total fatalities",
         "operationalSince": "Operational since",
         "treaties": "Treaties",
         "iaeaStatus": "IAEA status",

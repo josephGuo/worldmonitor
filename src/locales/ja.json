@@ -3781,6 +3781,7 @@
     "monitoring": "監視中",
     "viewUSGS": "USGSで表示",
     "viewNRCan": "Earthquakes Canadaで表示",
+    "viewEMSC": "EMSCで表示",
     "expired": "期限切れ",
     "timeAgo": {
       "s": "{{count}}秒前",
@@ -4289,7 +4290,6 @@
         "conflictSince": "紛争開始",
         "peaceAgreements": "和平合意",
         "recordedFatalities": "記録された死者数",
-        "totalFatalities": "死者総数",
         "operationalSince": "運用開始",
         "treaties": "条約",
         "iaeaStatus": "IAEAステータス",

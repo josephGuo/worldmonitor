@@ -3879,6 +3879,7 @@
     "monitoring": "در حال پایش",
     "viewUSGS": "مشاهده در USGS",
     "viewNRCan": "مشاهده در Earthquakes Canada",
+    "viewEMSC": "مشاهده در EMSC",
     "expired": "منقضی‌شده",
     "timeAgo": {
       "s": "{{count}} ثانیه پیش",
@@ -4387,7 +4388,6 @@
         "conflictSince": "درگیری از",
         "peaceAgreements": "توافق‌های صلح",
         "recordedFatalities": "تلفات ثبت‌شده",
-        "totalFatalities": "کل تلفات",
         "operationalSince": "در حال بهره‌برداری از",
         "treaties": "معاهده‌ها",
         "iaeaStatus": "وضعیت آژانس بین‌المللی انرژی اتمی",
