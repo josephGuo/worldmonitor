@@ -25,6 +25,7 @@ import {
 } from '../../../_shared/redis';
 // @ts-expect-error — JS module, no declaration file
 import { captureSilentError } from '../../../../api/_sentry-edge.js';
+import { RSS_BROWSER_UA, rssHostExtraHeaders } from '../../../../scripts/shared/rss-host-headers.cjs';
 import { readBoundedResponsePrefix } from '../../../../api/mcp/bounded-body';
 import {
   classifyStaleSnapshot,
@@ -56,7 +57,6 @@ import { markNoCacheResponse, setResponseHeader } from '../../../_shared/respons
 import { DigestLifecycle, type FeedRefreshOutcome, type RefreshStage } from './digest-lifecycle';
 import { getUsageScope } from '../../../_shared/usage';
 import { sha256Hex } from '../../../_shared/hash';
-import { CHROME_UA } from '../../../_shared/constants';
 import {
   isServerFeedReachableForLanguage,
   orderServerFeedEntries,
@@ -1177,7 +1177,11 @@ export function decodeFeedBody(bytes: Uint8Array, contentType: string | null): s
 // A transport can leave fetch pending after abort. Stop waiting for headers
 // on the same signal as the body reader, and discard any late response.
 async function fetchRssHeaders(url: string, headers: HeadersInit, signal: AbortSignal): Promise<Response> {
-  const request = fetch(url, { headers, signal });
+  // Once headers arrive the bounded reader owns cancellation. Passing the
+  // deadline directly to fetch also errors its pending read on timeout.
+  const transport = new AbortController();
+  if (signal.aborted) transport.abort(signal.reason);
+  const request = fetch(url, { headers, signal: transport.signal });
   let onAbort: () => void;
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => reject(signal.reason);
@@ -1188,6 +1192,7 @@ async function fetchRssHeaders(url: string, headers: HeadersInit, signal: AbortS
     return await Promise.race([aborted, request]);
   } catch (error) {
     if (signal.aborted) {
+      transport.abort(signal.reason);
       void request.then(resp => resp.body?.cancel()).catch(() => {});
     }
     throw error;
@@ -1206,9 +1211,10 @@ async function fetchRssText(
 
   try {
     const headers: Record<string, string> = {
-      'User-Agent': CHROME_UA,
+      'User-Agent': RSS_BROWSER_UA,
       'Accept': 'application/rss+xml, application/xml, text/xml, */*',
       'Accept-Language': 'en-US,en;q=0.9',
+      ...rssHostExtraHeaders(new URL(url).hostname),
     };
     if (validators?.etag) headers['If-None-Match'] = validators.etag;
     if (validators?.lastModified) headers['If-Modified-Since'] = validators.lastModified;
